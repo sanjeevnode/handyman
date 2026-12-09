@@ -182,6 +182,12 @@ export type ShortcutView = {
 /** What Close everything never closes, and what else it closes. Program names, lowercase. */
 export type AppLists = { neverClose: string[]; alsoClose: string[] };
 
+/** Settings for the app as a whole. `activityDays` null keeps every run. */
+export type GeneralSettings = { activityDays: number | null; quiet: boolean };
+
+/** What happens to the user's own files (screenshots, Downloads) when a task clears them. */
+export type OwnFiles = 'recycleBin' | 'deleteForever';
+
 export type MemoryApp = { name: string; exe: string; bytes: number; processes: number; open: boolean; kept: boolean };
 export type MemoryView = { total: number; used: number; apps: MemoryApp[] };
 

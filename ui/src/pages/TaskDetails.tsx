@@ -1,4 +1,4 @@
-import { BatteryCharging, CalendarClock, Code, Coffee, FolderInput, HardDrive, Keyboard, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
+import { BatteryCharging, CalendarClock, Code, Coffee, Copy, FolderInput, HardDrive, Keyboard, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Dialog } from '@/components/Dialog';
@@ -50,7 +50,7 @@ function newPrimary(type: Primary['type']): Primary {
 }
 
 /** A task's settings, as in Windows Settings: when it runs, what it does and what must be true. */
-export function TaskDetails({ taskId }: { taskId: number | null }) {
+export function TaskDetails({ taskId, copied = false }: { taskId: number | null; copied?: boolean }) {
   const { go } = useNav();
   const { modules } = useModules();
   const [draft, setDraft] = useState<Recipe | null>(taskId === null ? blank() : null);
@@ -58,6 +58,7 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [copying, setCopying] = useState(false);
   const { run, starting, notice } = useRun();
 
   useEffect(() => {
@@ -104,6 +105,19 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
     }
   }
 
+  async function duplicate() {
+    if (taskId === null) return;
+    setCopying(true);
+    setProblem(null);
+    try {
+      const copy = await api.duplicate(taskId);
+      go({ page: 'task', taskId: copy.id, copied: true });
+    } catch (error) {
+      setProblem(errorText(error));
+      setCopying(false);
+    }
+  }
+
   async function remove() {
     if (taskId === null) return;
     try {
@@ -134,6 +148,11 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
       />
 
       {notice && <p className={notice.error ? 'm-0 text-danger-text' : 'm-0 text-action-text'}>{notice.text}</p>}
+      {copied && !notice && (
+        <p role="status" className="m-0 text-soft">
+          This is a copy. It's off and has no shortcut, so it doesn't run beside the original. Change what you need, then turn it on.
+        </p>
+      )}
 
       <Group title="General">
         <Row icon={Tag} title="Name">
@@ -246,9 +265,14 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
         <Button onClick={back}>Cancel</Button>
         <span className="flex-1" />
         {taskId !== null && (
-          <Button variant="quiet" className="text-danger-text hover:bg-danger-tint hover:text-danger-text" onClick={() => setDeleting(true)}>
-            <Trash2 /> Delete task
-          </Button>
+          <>
+            <Button variant="quiet" disabled={copying} title="Copies the task as it was last saved" onClick={() => void duplicate()}>
+              <Copy /> Duplicate
+            </Button>
+            <Button variant="quiet" className="text-danger-text hover:bg-danger-tint hover:text-danger-text" onClick={() => setDeleting(true)}>
+              <Trash2 /> Delete task
+            </Button>
+          </>
         )}
       </footer>
 

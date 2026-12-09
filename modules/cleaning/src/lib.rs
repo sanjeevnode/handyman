@@ -3,7 +3,8 @@
 //!
 //! - Temp files are deleted for good: the computer makes them again, and the Recycle Bin
 //!   would free no space.
-//! - Screenshots and Downloads are the user's own files, so they go to the Recycle Bin.
+//! - Screenshots and Downloads are the user's own files, so they go to the Recycle Bin,
+//!   unless the user chose in Settings to delete them for good.
 //! - Emptying the Recycle Bin only removes things deleted more than N days ago.
 
 use std::fs;
@@ -548,7 +549,7 @@ fn plan_user_files(
         match refused {
             Some(why) => plan.skipped.push(skipped(path, why)),
             None => {
-                let mut item = PlanItem::path(Change::ToRecycleBin, path, group, meta.len());
+                let mut item = PlanItem::path(cx.own_files.change(), path, group, meta.len());
                 item.modified = Timestamp::try_from(touched).ok();
                 plan.items.push(item);
             }

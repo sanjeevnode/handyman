@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use handyman_module::{AppLists, NeverTouch, Registry};
+use handyman_module::{AppLists, NeverTouch, OwnFiles, Registry};
 use handyman_safety::same_path;
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::{Keys, Recipe, RecipeError, Trigger};
@@ -93,6 +93,38 @@ fn save_never_touch(store: &Store, list: &[PathBuf]) -> std::result::Result<(), 
 /// Where the user's app lists are kept.
 const APP_LISTS: &str = "apps.lists";
 
+/// Where the choice for the user's own files is kept.
+const OWN_FILES: &str = "files.own";
+
+/// The user's choices from Settings that change how tasks work, read fresh for each run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub apps: AppLists,
+    pub own_files: OwnFiles,
+}
+
+/// The user's choices, as saved.
+pub fn choices(store: &Store) -> Result<Choices> {
+    Ok(Choices {
+        apps: app_lists(store)?,
+        own_files: own_files(store)?,
+    })
+}
+
+/// What happens to the user's own files when a task clears them: the Recycle Bin unless
+/// the user chose otherwise.
+pub fn own_files(store: &Store) -> Result<OwnFiles> {
+    Ok(store
+        .setting(OWN_FILES)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+pub fn set_own_files(store: &Store, choice: OwnFiles) -> Result<()> {
+    let json = serde_json::to_string(&choice).expect("a choice always serializes");
+    Ok(store.set_setting(OWN_FILES, &json)?)
+}
+
 /// The user's app lists: what Close everything never closes, and what else it closes.
 pub fn app_lists(store: &Store) -> Result<AppLists> {
     Ok(store
@@ -173,6 +205,42 @@ pub fn save_task(
         }
     };
     store.task(id)?.ok_or(EngineError::NoTask(id))
+}
+
+/// Makes a copy of a task, named "… (copy)". The copy starts off, so it doesn't run twice
+/// beside the original, and without the original's shortcut, since two tasks can't share
+/// keys. A copy of a ready-made task is the user's own, with steps they can change.
+pub fn duplicate_task(store: &Store, registry: &Registry, id: i64, now: Timestamp) -> Result<TaskRow> {
+    let task = store.task(id)?.ok_or(EngineError::NoTask(id))?;
+    let mut recipe = Recipe::from_json(&task.recipe)?;
+    recipe.name = copy_name(store, &task.name)?;
+    recipe.enabled = false;
+    recipe.builtin = None;
+    recipe
+        .when
+        .retain(|trigger| !matches!(trigger, Trigger::Shortcut { .. }));
+    if recipe.when.is_empty() {
+        recipe.when.push(Trigger::Button);
+    }
+    save_task(store, registry, None, &recipe, now)
+}
+
+/// "Name (copy)", or "Name (copy 2)" and on when that is taken.
+fn copy_name(store: &Store, name: &str) -> Result<String> {
+    let taken: Vec<String> = store
+        .tasks()?
+        .into_iter()
+        .map(|task| task.name.to_lowercase())
+        .collect();
+    let free = |candidate: &String| !taken.contains(&candidate.to_lowercase());
+    let first = format!("{} (copy)", name.trim());
+    if free(&first) {
+        return Ok(first);
+    }
+    Ok((2..)
+        .map(|n| format!("{} (copy {n})", name.trim()))
+        .find(free)
+        .expect("some number is free"))
 }
 
 /// The recipe with its shortcut written the one way Handyman writes it ("Ctrl+Alt+K"),
@@ -321,6 +389,30 @@ mod tests {
         let task = save_task(&store, &registry, Some(task.id), &recipe, now()).unwrap();
         assert_eq!(task.preview_approved_at, None, "new steps need a new preview");
         assert_eq!(task.name, "Delete files");
+    }
+
+    #[test]
+    fn a_copy_starts_off_without_the_shortcut() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.when = vec![Trigger::Shortcut {
+            keys: "Win+Ctrl+Alt+D".into(),
+        }];
+        recipe.builtin = Some("delete-files".into());
+        let original = save_task(&store, &registry, None, &recipe, now()).unwrap();
+
+        let copy = duplicate_task(&store, &registry, original.id, now()).unwrap();
+        assert_eq!(copy.name, "Delete files (copy)");
+        assert!(!copy.enabled);
+        let copied = Recipe::from_json(&copy.recipe).unwrap();
+        assert_eq!(copied.when, vec![Trigger::Button]);
+        assert_eq!(copied.builtin, None);
+        assert_eq!(copied.steps, recipe.steps);
+
+        let again = duplicate_task(&store, &registry, original.id, now()).unwrap();
+        assert_eq!(again.name, "Delete files (copy 2)");
+        assert!(duplicate_task(&store, &registry, 999, now()).is_err());
     }
 
     #[test]

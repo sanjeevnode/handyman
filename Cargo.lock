@@ -1491,9 +1491,12 @@ name = "handyman-mod-custom"
 version = "0.2.0"
 dependencies = [
  "handyman-module",
+ "handyman-safety",
  "handyman-tasks",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

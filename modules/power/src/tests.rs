@@ -189,6 +189,7 @@ fn run(
         never_touch: &never_touch,
         now: jiff::Timestamp::UNIX_EPOCH,
         apps: lists,
+        own_files: handyman_module::OwnFiles::default(),
         prompt,
     };
     let step = step(json);
@@ -521,6 +522,7 @@ fn hibernate_needs_hibernation_turned_on() {
         never_touch: &never_touch,
         now: jiff::Timestamp::UNIX_EPOCH,
         apps: &AppLists::default(),
+        own_files: handyman_module::OwnFiles::default(),
         prompt: &Unseen,
     };
     let hibernate = step(r#"{"type":"hibernate"}"#);

@@ -1,6 +1,7 @@
-import { Plus } from 'lucide-react';
+import { FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Textarea } from '@/components/ui/input';
 import { api } from '@/lib/api';
@@ -39,10 +40,12 @@ export function newStep(kind: string): Step {
   return step;
 }
 
-/** A step's settings, as its module describes them. */
+/** A step's settings, as its module describes them, and exactly what it will do. */
 export function StepFields({ step, onChange }: { step: Step; onChange: (step: Step) => void }) {
-  const fields = actionUi(step.type)?.fields ?? [];
+  const ui = actionUi(step.type);
+  const fields = (ui?.fields ?? []).filter((field) => !field.when || field.when(step));
   if (fields.length === 0) return null;
+  const exact = ui?.exact?.(step);
   return (
     <div className="flex flex-col gap-3">
       {fields.map((field) => (
@@ -50,17 +53,30 @@ export function StepFields({ step, onChange }: { step: Step; onChange: (step: St
           key={field.key}
           kind={step.type}
           field={field}
+          settings={step}
           value={step[field.key]}
           onChange={(value) => onChange({ ...step, [field.key]: value })}
         />
       ))}
+      {exact && (
+        <div className="flex max-w-[560px] flex-col gap-1.5">
+          <span className="text-soft">What runs</span>
+          <pre
+            data-selectable
+            className="m-0 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap break-all text-ink"
+          >
+            {exact.lines.join('\n')}
+          </pre>
+          <span className="text-caption text-muted">{exact.note}</span>
+        </div>
+      )}
     </div>
   );
 }
 
-type FieldProps = { kind: string; field: Field; value: unknown; onChange: (value: unknown) => void };
+type FieldProps = { kind: string; field: Field; settings: Step; value: unknown; onChange: (value: unknown) => void };
 
-function FieldInput({ kind, field, value, onChange }: FieldProps) {
+function FieldInput({ kind, field, settings, value, onChange }: FieldProps) {
   switch (field.type) {
     case 'days':
     case 'number': {
@@ -90,21 +106,51 @@ function FieldInput({ kind, field, value, onChange }: FieldProps) {
         </div>
       );
     }
-    case 'text':
-      return (
-        <label className="flex flex-col gap-1.5">
-          <span className="text-soft">
-            {field.label}
-            {field.optional && <span className="text-muted"> (optional)</span>}
-          </span>
-          <Input
-            className={cn('w-full max-w-[560px]', field.mono && 'font-mono text-code')}
-            placeholder={field.placeholder}
-            value={typeof value === 'string' ? value : ''}
-            onChange={(e) => onChange(e.target.value)}
-          />
-        </label>
+    case 'text': {
+      const label = typeof field.label === 'function' ? field.label(settings) : field.label;
+      const placeholder = typeof field.placeholder === 'function' ? field.placeholder(settings) : field.placeholder;
+      const browse = typeof field.browse === 'function' ? field.browse(settings) : field.browse;
+      const input = (
+        <Input
+          aria-label={browse ? label : undefined}
+          className={cn('w-full', !browse && 'max-w-[560px]', field.mono && 'font-mono text-code')}
+          placeholder={placeholder}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
       );
+      const heading = (
+        <span className="text-soft">
+          {label}
+          {field.optional && <span className="text-muted"> (optional)</span>}
+        </span>
+      );
+      if (!browse) {
+        return (
+          <label className="flex flex-col gap-1.5">
+            {heading}
+            {input}
+          </label>
+        );
+      }
+      const pick = () =>
+        api
+          .pickPath(browse === 'folder', browse === 'folder' ? `Pick the folder: ${label}` : `Pick the file: ${label}`)
+          .then((path) => path && onChange(path))
+          .catch(() => undefined);
+      return (
+        <div className="flex flex-col gap-1.5">
+          {heading}
+          <div className="flex max-w-[560px] gap-2">
+            {input}
+            <Button type="button" onClick={() => void pick()}>
+              <FolderOpen className="size-4" />
+              Browse
+            </Button>
+          </div>
+        </div>
+      );
+    }
     case 'lines': {
       const lines = Array.isArray(value) ? (value as string[]) : [];
       return (

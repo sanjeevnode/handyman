@@ -7,6 +7,8 @@ import type { ModuleState } from '@/lib/modules';
 import type {
   ActivityRow,
   AppLists,
+  GeneralSettings,
+  OwnFiles,
   Asking,
   MemoryView,
   PauseView,
@@ -186,6 +188,14 @@ const recipes: Recipe[] = [
       builtin,
     }),
   ),
+  {
+    format: 1,
+    name: 'Update apps',
+    enabled: true,
+    when: [weekly('sat', '09:00')],
+    if: [{ type: 'pluggedIn' }],
+    do: [{ type: 'runCommand', shell: 'powerShell', command: 'winget upgrade --all --silent --accept-source-agreements', timeLimitMinutes: 30 }],
+  },
 ];
 
 let nextId = 1;
@@ -278,6 +288,38 @@ record(
   ],
 );
 
+// The user's own command, a day ago, with what it printed.
+record(
+  tasks[tasks.length - 1],
+  { startedBy: 'schedule', startedAt: hoursAgo(26), finishedAt: hoursAgo(25.9), outcome: 'done', freedBytes: 0, summary: 'Ran 1 command' },
+  [
+    { at: hoursAgo(25.9), kind: 'ran', path: null, detail: 'PowerShell: winget upgrade --all --silent --accept-source-agreements', bytes: 0 },
+    {
+      at: hoursAgo(25.9),
+      kind: 'output',
+      path: null,
+      detail: [
+        'Name               Id                  Version  Available',
+        '----------------------------------------------------------',
+        'Git                Git.Git             2.51.2   2.52.0',
+        'Visual Studio Code Microsoft.VSCode    1.106.3  1.107.0',
+        '2 upgrades available.',
+        '',
+        '(1/2) Found Git [Git.Git] Version 2.52.0',
+        'Downloading https://github.com/git-for-windows/git/releases/download/v2.52.0.windows.1/Git-2.52.0-64-bit.exe',
+        'Successfully verified installer hash',
+        'Starting package install...',
+        'Successfully installed',
+        '(2/2) Found Visual Studio Code [Microsoft.VSCode] Version 1.107.0',
+        'Successfully verified installer hash',
+        'Starting package install...',
+        'Successfully installed',
+      ].join('\n'),
+      bytes: null,
+    },
+  ],
+);
+
 // New files sorted out of Downloads two hours ago.
 const SORTED: [string, string, number][] = [
   ['Invoice-2026-11.pdf', 'Documents\\Invoices', 0.4],
@@ -358,6 +400,8 @@ const ssh: SshOverview = {
 const trusted = new Set<string>(['github.com', 'prod-api']);
 
 let appLists: AppLists = { neverClose: ['onenote.exe'], alsoClose: ['slack.exe', 'steam.exe'] };
+let general: GeneralSettings = { activityDays: 90, quiet: false };
+let ownFiles: OwnFiles = 'recycleBin';
 const appKeys: Record<string, string | null> = {};
 const APP_SHORTCUTS: [string, string, string][] = [
   ['quick', 'Quick menu', 'Win+Ctrl+Alt+H'],
@@ -626,6 +670,31 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         tasks.push(task);
         return task;
       }
+      case 'task_duplicate': {
+        const original = find(id);
+        if (!original.recipe) throw "This task can't be read, so it can't be copied.";
+        const taken = new Set(tasks.map((task) => task.name.toLowerCase()));
+        let name = `${original.name} (copy)`;
+        for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${original.name} (copy ${n})`;
+        const when = original.recipe.when.filter((trigger) => trigger.type !== 'shortcut');
+        const { builtin: _builtin, ...rest } = structuredClone(original.recipe);
+        const recipe: Recipe = { ...rest, name, enabled: false, when: when.length ? when : [{ type: 'button' }] };
+        const copy: TaskView = {
+          ...original,
+          id: nextId++,
+          name,
+          enabled: false,
+          recipe,
+          lastRun: null,
+          nextRun: null,
+          waiting: null,
+          busy: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        tasks.push(copy);
+        return copy;
+      }
       case 'task_delete':
         tasks.splice(tasks.indexOf(find(id)), 1);
         return null;
@@ -837,6 +906,8 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       case 'ssh_git_use_windows':
         ssh.tools.gitUsesWindowsSsh = true;
         return null;
+      case 'pick_path':
+        return (args.folder ? 'C:\\Users\\you\\Documents' : 'C:\\Tools\\backup.exe') as T;
       case 'ssh_pick_pem':
         return 'C:\\Users\\you\\Downloads\\lab-key.pem';
       case 'ssh_test': {
@@ -876,6 +947,18 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       case 'app_lists_set':
         appLists = args.lists as AppLists;
         return appLists;
+      case 'general_get':
+        return general;
+      case 'general_set': {
+        const asked = args.settings as GeneralSettings;
+        general = { ...asked, activityDays: asked.activityDays === null ? null : Math.max(30, asked.activityDays) };
+        return general;
+      }
+      case 'own_files_get':
+        return ownFiles;
+      case 'own_files_set':
+        ownFiles = args.choice as OwnFiles;
+        return ownFiles;
       default:
         throw `The browser stand-in doesn't know "${command}".`;
     }

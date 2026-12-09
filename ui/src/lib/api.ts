@@ -6,9 +6,11 @@ import { inApp } from '@/lib/tauri';
 import type {
   ActivityRow,
   AppLists,
+  GeneralSettings,
   Asking,
   Kept,
   MemoryView,
+  OwnFiles,
   PauseView,
   QuickItem,
   Recipe,
@@ -40,6 +42,8 @@ export const api = {
   task: (id: number) => call<TaskView>('task_get', { id }),
   save: (id: number | null, recipe: Recipe) => call<TaskView>('task_save', { id, recipe }),
   remove: (id: number) => call<void>('task_delete', { id }),
+  /** A copy of a task, turned off and without its shortcut. */
+  duplicate: (id: number) => call<TaskView>('task_duplicate', { id }),
   setEnabled: (id: number, enabled: boolean) => call<TaskView>('task_set_enabled', { id, enabled }),
   /** Runs a task now. With `approve`, acts on the preview just shown, less the items in `keep`. */
   run: (id: number, options: { approve?: { keep: Kept[] }; confirmed?: boolean } = {}) =>
@@ -55,6 +59,8 @@ export const api = {
   totals: () => call<{ freedThisMonth: number; freedByWeek: number[] }>('activity_totals'),
   /** Values worth offering for one setting of an action, such as the code folders on this PC. */
   suggestions: (kind: string, setting: string) => call<string[]>('step_suggestions', { kind, setting }),
+  /** Windows' own picker, for a file or a folder. Null when cancelled. */
+  pickPath: (folder: boolean, title: string) => call<string | null>('pick_path', { folder, title }),
   shortcuts: {
     /** Pauses the keyboard shortcuts while new keys are recorded, or brings them back. */
     pause: (paused: boolean) => call<null>('shortcuts_pause', { paused }),
@@ -104,6 +110,14 @@ export const api = {
   appLists: {
     get: () => call<AppLists>('app_lists_get'),
     set: (lists: AppLists) => call<AppLists>('app_lists_set', { lists }),
+  },
+  general: {
+    get: () => call<GeneralSettings>('general_get'),
+    set: (settings: GeneralSettings) => call<GeneralSettings>('general_set', { settings }),
+  },
+  ownFiles: {
+    get: () => call<OwnFiles>('own_files_get'),
+    set: (choice: OwnFiles) => call<OwnFiles>('own_files_set', { choice }),
   },
   /** The SSH screen (app/src/ssh.rs). */
   ssh: {

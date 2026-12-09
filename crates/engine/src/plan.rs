@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 
-use handyman_module::{AppLists, Guard, NeverTouch, Registry, SkippedItem, StepError, StepPlan, StopFlag, WorkContext};
+use handyman_module::{Guard, NeverTouch, Registry, SkippedItem, StepError, StepPlan, StopFlag, WorkContext};
 use handyman_store::Timestamp;
 use handyman_tasks::{Recipe, Step};
 use serde::{Deserialize, Serialize};
 
-use crate::{EngineError, Result};
+use crate::{Choices, EngineError, Result};
 
 /// One step's part of a plan.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -123,7 +123,7 @@ pub fn plan_recipe(
     is_on: impl Fn(&str) -> bool,
     stop: &StopFlag,
     never_touch: &NeverTouch,
-    apps: &AppLists,
+    choices: &Choices,
     now: Timestamp,
 ) -> Result<TaskPlan> {
     registry.check_recipe(recipe, &is_on)?;
@@ -132,7 +132,8 @@ pub fn plan_recipe(
         conditions: &recipe.conditions,
         never_touch,
         now,
-        apps,
+        apps: &choices.apps,
+        own_files: choices.own_files,
         prompt: &handyman_module::Unseen,
     };
     let mut steps = Vec::with_capacity(recipe.steps.len());
@@ -233,7 +234,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &NeverTouch::empty(),
-            &AppLists::default(),
+            &Choices::default(),
             now(),
         )
         .unwrap();
@@ -252,7 +253,7 @@ mod tests {
             is_on,
             &StopFlag::new(),
             &NeverTouch::empty(),
-            &AppLists::default(),
+            &Choices::default(),
             now(),
         )
         .unwrap()
@@ -309,7 +310,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &NeverTouch::empty(),
-            &AppLists::default(),
+            &Choices::default(),
             now(),
         )
         .unwrap();
@@ -329,7 +330,7 @@ mod tests {
             |id| id != "files",
             &StopFlag::new(),
             &NeverTouch::empty(),
-            &AppLists::default(),
+            &Choices::default(),
             now(),
         );
         assert!(matches!(result, Err(EngineError::Step(StepError::ModuleOff { .. }))));

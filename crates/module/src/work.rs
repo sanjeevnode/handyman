@@ -49,6 +49,8 @@ pub struct WorkContext<'a> {
     pub now: Timestamp,
     /// The user's app lists: what Close everything never closes, and what else it closes.
     pub apps: &'a AppLists,
+    /// What happens to the user's own files, such as old screenshots, when a task clears them.
+    pub own_files: OwnFiles,
     /// The person at the PC, when they are watching the run: the confirmation box shows
     /// progress and asks about apps that won't close. [`Unseen`] when nobody is.
     pub prompt: &'a dyn Prompt,
@@ -74,6 +76,28 @@ impl AppLists {
             also_close: Vec::new(),
         };
         &NONE
+    }
+}
+
+/// What happens to the user's own files (screenshots, Downloads) when a task clears them.
+/// Files the PC makes again, such as Temp files, are always deleted for good.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnFiles {
+    /// To the Recycle Bin, where they can be got back. Undo works for 30 days.
+    #[default]
+    RecycleBin,
+    /// Deleted for good, which frees the space at once. No undo.
+    DeleteForever,
+}
+
+impl OwnFiles {
+    /// How one of the user's own files is cleared.
+    pub fn change(self) -> Change {
+        match self {
+            OwnFiles::RecycleBin => Change::ToRecycleBin,
+            OwnFiles::DeleteForever => Change::DeleteForever,
+        }
     }
 }
 
@@ -223,4 +247,7 @@ pub enum ItemOutcome {
     Skipped(String),
     /// Tried, and it didn't work.
     Failed(String),
+    /// Words to keep in the activity log with the item, such as what a command printed.
+    /// Reported as well as how the item went, not instead of it.
+    Output(String),
 }

@@ -1,19 +1,19 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
-import { AppWindow, Database, FolderLock, Info, Keyboard, Power, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import { AppWindow, Bell, Database, FolderLock, History, Info, Keyboard, Power, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { KeyRecorder } from '@/components/KeyRecorder';
 import { Keys } from '@/components/Keys';
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { api, errorText } from '@/lib/api';
 import { useModules } from '@/lib/modules';
 import { useNav } from '@/lib/nav';
 import { iconFor } from '@/lib/owners';
 import { getAppInfo, inApp, type AppInfo } from '@/lib/tauri';
-import type { AppLists, ShortcutView } from '@/lib/types';
+import type { AppLists, GeneralSettings, OwnFiles, ShortcutView } from '@/lib/types';
 import { isBuilt } from '@/modules';
 
 export function Settings() {
@@ -57,6 +57,7 @@ export function Settings() {
             showState
           />
         </Row>
+        <GeneralRows cleaning={isOn('cleaning')} />
       </Group>
 
       {isOn('shortcuts') && <Shortcuts />}
@@ -85,6 +86,98 @@ export function Settings() {
         />
       </Group>
     </Page>
+  );
+}
+
+const KEEP_FOR: { days: number | null; label: string }[] = [
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+  { days: null, label: 'Always' },
+];
+
+/** Notifications, how long Activity keeps runs, and what happens to the user's own files. */
+function GeneralRows({ cleaning }: { cleaning: boolean }) {
+  const [general, setGeneral] = useState<GeneralSettings | null>(null);
+  const [ownFiles, setOwnFiles] = useState<OwnFiles | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.general.get().then(setGeneral, (error) => setProblem(errorText(error)));
+    api.ownFiles.get().then(setOwnFiles, (error) => setProblem(errorText(error)));
+  }, []);
+
+  async function change<T>(work: Promise<T>, done: (value: T) => void) {
+    setProblem(null);
+    try {
+      done(await work);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
+  // A number saved outside these choices, such as 30 days, still shows.
+  const keepFor =
+    general && !KEEP_FOR.some((option) => option.days === general.activityDays)
+      ? [...KEEP_FOR, { days: general.activityDays, label: `${general.activityDays} days` }]
+      : KEEP_FOR;
+
+  return (
+    <>
+      <Row
+        icon={Bell}
+        title="Notifications"
+        description={problem ?? "A short note when a task finishes. Windows' Do not disturb holds them back either way."}
+      >
+        <Select
+          aria-label="Notifications"
+          disabled={!general}
+          value={general?.quiet ? 'quiet' : 'all'}
+          onChange={(event) => general && void change(api.general.set({ ...general, quiet: event.target.value === 'quiet' }), setGeneral)}
+        >
+          <option value="all">After every run</option>
+          <option value="quiet">Only when something needs me</option>
+        </Select>
+      </Row>
+      <Row icon={History} title="Keep Activity for" description="Older runs are forgotten. Undo works for 30 days whatever you pick.">
+        <Select
+          aria-label="Keep Activity for"
+          disabled={!general}
+          value={String(general?.activityDays ?? 'always')}
+          onChange={(event) => {
+            if (!general) return;
+            const days = event.target.value === 'always' ? null : Number(event.target.value);
+            void change(api.general.set({ ...general, activityDays: days }), setGeneral);
+          }}
+        >
+          {keepFor.map((option) => (
+            <option key={option.label} value={String(option.days ?? 'always')}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+      </Row>
+      {cleaning && (
+        <Row
+          icon={Trash2}
+          title="Your own files"
+          description={
+            ownFiles === 'deleteForever'
+              ? "Old screenshots and Downloads are deleted for good when a task clears them. There's no undo."
+              : 'Old screenshots and Downloads go to the Recycle Bin when a task clears them. Temp files are always deleted for good.'
+          }
+        >
+          <Select
+            aria-label="What happens to your own files"
+            disabled={!ownFiles}
+            value={ownFiles ?? 'recycleBin'}
+            onChange={(event) => void change(api.ownFiles.set(event.target.value as OwnFiles), setOwnFiles)}
+          >
+            <option value="recycleBin">Send to the Recycle Bin</option>
+            <option value="deleteForever">Delete for good</option>
+          </Select>
+        </Row>
+      )}
+    </>
   );
 }
 

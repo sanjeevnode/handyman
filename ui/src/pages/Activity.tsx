@@ -199,14 +199,24 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
           )}
           {lines === null && <span className="text-caption text-muted">Loading…</span>}
           {lines?.length === 0 && <span className="text-caption text-muted">No changes were made.</span>}
-          {lines?.slice(0, 200).map((line) => (
+          {lines?.slice(0, 200).map((line) =>
+            line.kind === 'output' ? (
+              <pre
+                key={line.id}
+                data-selectable
+                aria-label="What it printed"
+                className="m-0 mb-1 ml-[72px] max-h-64 overflow-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap break-all text-soft"
+              >
+                {line.detail}
+              </pre>
+            ) : (
             <span key={line.id} className="flex min-h-6 items-center gap-2 text-caption">
               <span className={cn('w-16 shrink-0', KIND_COLOUR[line.kind] ?? 'text-soft')}>{KIND_WORD[line.kind] ?? line.kind}</span>
               <span data-selectable className="min-w-0 flex-1 truncate font-mono text-soft" title={line.path ?? undefined}>
                 {line.path ?? ''}
                 {line.detail && (
-                  <span className="font-sans text-muted">
-                    {line.kind === 'moved' ? ` → ${moveTarget(line.path, line.detail)}` : ` · ${line.detail}`}
+                  <span className={line.path ? 'font-sans text-muted' : line.kind === 'ran' ? undefined : 'font-sans'}>
+                    {line.kind === 'moved' ? ` → ${moveTarget(line.path, line.detail)}` : line.path ? ` · ${line.detail}` : line.detail}
                   </span>
                 )}
               </span>
@@ -224,7 +234,8 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
                 </button>
               ) : null}
             </span>
-          ))}
+            ),
+          )}
           {lines && lines.length > 200 && <span className="text-caption text-muted">…and {lines.length - 200} more</span>}
         </div>
       )}

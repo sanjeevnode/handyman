@@ -1,8 +1,8 @@
 //! Commands for tasks, runs and the activity log.
 
 use handyman_engine::{
-    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, Undone, app_lists, lock, modules_on, never_touch_rules,
-    plan_recipe, save_task, set_task_enabled, undo_activity,
+    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, Undone, choices, duplicate_task, lock, modules_on,
+    never_touch_rules, plan_recipe, save_task, set_task_enabled, undo_activity,
 };
 use handyman_ops::SystemRecycleBin;
 use handyman_scheduler::next_after;
@@ -119,6 +119,14 @@ pub fn task_save(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, re
     view(&state, &lock(&state.store), task)
 }
 
+/// Makes a copy of a task, turned off and without its shortcut, and returns the copy.
+#[tauri::command]
+pub fn task_duplicate(app: AppHandle, state: State<'_, AppState>, id: i64) -> Answer<TaskView> {
+    let task = duplicate_task(&lock(&state.store), &state.modules, id, Timestamp::now()).map_err(text)?;
+    crate::tasks_changed(&app);
+    view(&state, &lock(&state.store), task)
+}
+
 /// Deletes a task. Its runs stay in the activity log.
 #[tauri::command]
 pub fn task_delete(app: AppHandle, state: State<'_, AppState>, id: i64) -> Answer<()> {
@@ -187,7 +195,7 @@ pub async fn task_run(
 pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (task, on, never_touch, apps) = {
+        let (task, on, never_touch, choices) = {
             let store = lock(&state.store);
             let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
             let on = modules_on(&store, &state.modules).map_err(text)?;
@@ -195,7 +203,7 @@ pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
                 task,
                 on,
                 never_touch_rules(&store).map_err(text)?,
-                app_lists(&store).map_err(text)?,
+                choices(&store).map_err(text)?,
             )
         };
         let recipe = Recipe::from_json(&task.recipe).map_err(text)?;
@@ -206,7 +214,7 @@ pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
             |module| on.contains(&module),
             &StopFlag::new(),
             &never_touch,
-            &apps,
+            &choices,
             Timestamp::now(),
         )
         .map_err(text)?;

@@ -2,7 +2,7 @@
 //! them. Runs missed while the PC was off or asleep are caught up on the first check.
 //! While tasks are paused, what comes due is let pass.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use handyman_engine::{RunRequest, due_tasks, lock};
@@ -16,6 +16,9 @@ const EVERY: Duration = Duration::from_secs(30);
 
 /// Whether tasks were paused at the last tick, so the tray changes when an hour's pause ends.
 static WAS_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// The day old runs were last forgotten, so it happens once a day while Handyman stays open.
+static FORGOT_ON: AtomicI64 = AtomicI64::new(0);
 
 pub fn start(app: AppHandle) {
     std::thread::Builder::new()
@@ -41,6 +44,12 @@ fn tick(app: &AppHandle) {
             return;
         }
     };
+    let today = now.timestamp().as_second() / 86_400;
+    if FORGOT_ON.swap(today, Ordering::Relaxed) != today
+        && let Err(error) = handyman_engine::forget_old_runs(&lock(&state.store), now.timestamp())
+    {
+        eprintln!("Handyman: forgetting old runs failed: {error}");
+    }
     let paused = crate::pause::is_paused(app);
     if WAS_PAUSED.swap(paused, Ordering::Relaxed) != paused {
         crate::tray::refresh(app);

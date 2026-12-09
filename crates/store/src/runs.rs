@@ -222,6 +222,15 @@ impl Store {
         Ok(bytes.map(from_db))
     }
 
+    /// Forgets finished runs that started before `before`, with their activity lines and
+    /// undo records. Returns how many runs went.
+    pub fn forget_runs_before(&self, before: Timestamp) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM runs WHERE started_at < ?1 AND finished_at IS NOT NULL",
+            params![stamp(before)],
+        )?)
+    }
+
     /// Marks runs that never finished, because Handyman closed or crashed part way
     /// through, as stopped. Call once at startup. Returns how many there were.
     pub fn close_unfinished_runs(&self, at: Timestamp) -> Result<usize> {

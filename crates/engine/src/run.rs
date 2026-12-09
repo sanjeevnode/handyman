@@ -3,14 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use handyman_module::{AppLists, Change, ItemOutcome, NeverTouch, PlanItem, Prompt, Registry, WorkContext};
+use handyman_module::{Change, ItemOutcome, NeverTouch, PlanItem, Prompt, Registry, WorkContext};
 use handyman_safety::big_change;
 use handyman_store::{ActivityEntry, Outcome, RunRow, Sizes, Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::{Recipe, Step, Trigger};
 use serde::Serialize;
 
 use crate::{
-    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, app_lists, lock, modules_on, never_touch_rules,
+    Choices, EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, choices, lock, modules_on, never_touch_rules,
     plan_recipe, unmet_condition,
 };
 
@@ -135,12 +135,12 @@ impl Runner<'_> {
         let by_user = request.started_by.by_the_user();
         // Read fresh for every run, so a path added to the list a moment ago counts.
         let never_touch = never_touch_rules(&lock(self.store))?;
-        let apps = app_lists(&lock(self.store))?;
-        match self.prepare(&task, &request, stop, &never_touch, &apps) {
+        let choices = choices(&lock(self.store))?;
+        match self.prepare(&task, &request, stop, &never_touch, &choices) {
             Ok(Prepared::Act(plan)) if request.started_by == StartedBy::NewFile && plan.item_count() == 0 => {
                 Ok(RunResult::Quiet)
             }
-            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch, &apps),
+            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch, &choices),
             Ok(Prepared::Skip(why)) => self.record(&task, request.started_by, Outcome::Skipped, &why),
             Ok(Prepared::Confirm(plan)) => Ok(RunResult::NeedsConfirm { plan }),
             Ok(Prepared::Preview(plan)) if by_user => Ok(RunResult::NeedsPreview { plan, run: None }),
@@ -173,7 +173,7 @@ impl Runner<'_> {
         request: &RunRequest,
         stop: &StopFlag,
         never_touch: &NeverTouch,
-        apps: &AppLists,
+        choices: &Choices,
     ) -> Result<Prepared> {
         let recipe = &task.recipe;
         if !request.started_by.by_the_user()
@@ -203,7 +203,7 @@ impl Runner<'_> {
                 is_on,
                 stop,
                 never_touch,
-                apps,
+                choices,
                 Timestamp::now(),
             )?,
         };
@@ -246,7 +246,7 @@ impl Runner<'_> {
         plan: &TaskPlan,
         stop: &StopFlag,
         never_touch: &NeverTouch,
-        apps: &AppLists,
+        choices: &Choices,
     ) -> Result<RunResult> {
         let run_id = lock(self.store).start_run(task.task_id, &task.name, started_by.as_str(), Timestamp::now())?;
         let mut log = Log::new(self.store, run_id);
@@ -283,7 +283,8 @@ impl Runner<'_> {
                 conditions: &[],
                 never_touch,
                 now: Timestamp::now(),
-                apps,
+                apps: &choices.apps,
+                own_files: choices.own_files,
                 prompt: self.prompt,
             };
             let result = module.act(&planned.step, items, &cx, &mut |index, item_outcome| {
@@ -388,6 +389,13 @@ impl<'a> Log<'a> {
                     bytes: None,
                 }
             }
+            // Not a change of its own, so it isn't counted.
+            ItemOutcome::Output(text) => ActivityEntry {
+                kind: "output".into(),
+                path: None,
+                detail: Some(text),
+                bytes: None,
+            },
         };
         self.push(entry);
     }
@@ -464,6 +472,8 @@ impl<'a> Log<'a> {
             parts.join(", ")
         };
         match (outcome, failure) {
+            // Nothing was changed before it failed: the failure says it all.
+            (_, Some(failure)) if self.done.is_empty() && self.skipped == 0 => failure.to_string(),
             (_, Some(failure)) => format!("{failure} ({what})"),
             (Outcome::Stopped, None) => format!("Stopped. {what}"),
             _ => what,
@@ -556,7 +566,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &never_touch,
-            &AppLists::default(),
+            &Choices::default(),
             now(),
         )
         .unwrap();

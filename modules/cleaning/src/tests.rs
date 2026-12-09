@@ -82,6 +82,7 @@ fn context<'a>(stop: &'a StopFlag, never_touch: &'a NeverTouch) -> WorkContext<'
         never_touch,
         now: Timestamp::now(),
         apps: handyman_module::AppLists::none(),
+        own_files: handyman_module::OwnFiles::default(),
         prompt: &handyman_module::Unseen,
     }
 }
@@ -216,6 +217,37 @@ fn screenshots_go_to_the_recycle_bin_and_renamed_ones_stay() {
     assert!(!setup.path("screenshots/Screenshot (3).png").exists());
     assert_eq!(setup.bin.items().len(), 3, "they can be restored from the Recycle Bin");
     assert!(setup.path("screenshots/Login bug.png").exists());
+}
+
+#[test]
+fn own_files_are_deleted_for_good_when_the_user_chose_that() {
+    let setup = Setup::new();
+    setup.file("screenshots/Screenshot (3).png", 10, 45);
+    setup.file("downloads/setup.exe", 300, 45);
+    let stop = StopFlag::new();
+    let never_touch = NeverTouch::empty();
+    let cx = WorkContext {
+        own_files: handyman_module::OwnFiles::DeleteForever,
+        ..context(&stop, &never_touch)
+    };
+    for json in [SCREENSHOTS, r#"{"type":"clearOldDownloads","types":["installers"]}"#] {
+        let step = step(json);
+        let plan = setup.cleaning.plan(&step, &cx).unwrap();
+        assert_eq!(plan.items.len(), 1, "{json}");
+        assert_eq!(plan.items[0].change, Change::DeleteForever);
+        let mut outcomes = Vec::new();
+        setup
+            .cleaning
+            .act(&step, &plan.items, &cx, &mut |_, outcome| outcomes.push(outcome))
+            .unwrap();
+        assert!(
+            matches!(outcomes[..], [ItemOutcome::Done { freed }] if freed > 0),
+            "{outcomes:?}"
+        );
+    }
+    assert!(setup.bin.items().is_empty(), "nothing went to the Recycle Bin");
+    assert!(!setup.path("screenshots/Screenshot (3).png").exists());
+    assert!(!setup.path("downloads/setup.exe").exists());
 }
 
 #[test]

@@ -20,7 +20,8 @@ pub mod work;
 
 pub use handyman_safety::NeverTouch;
 pub use work::{
-    AppLists, Change, ItemOutcome, PlanItem, Prompt, SkippedItem, StepPlan, StopFlag, Stuck, Unseen, WorkContext,
+    AppLists, Change, ItemOutcome, OwnFiles, PlanItem, Prompt, SkippedItem, StepPlan, StopFlag, Stuck, Unseen,
+    WorkContext,
 };
 
 /// A step that runs before another, such as "Clear Temp folder" before a shut down.
@@ -387,6 +388,7 @@ mod tests {
             never_touch: &never_touch,
             now: jiff::Timestamp::UNIX_EPOCH,
             apps: &AppLists::default(),
+            own_files: OwnFiles::default(),
             prompt: &Unseen,
         };
         assert_eq!(

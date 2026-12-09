@@ -96,6 +96,7 @@ fn context<'a>(stop: &'a StopFlag, never_touch: &'a NeverTouch, conditions: &'a 
         never_touch,
         now: Timestamp::now(),
         apps: handyman_module::AppLists::none(),
+        own_files: handyman_module::OwnFiles::default(),
         prompt: &handyman_module::Unseen,
     }
 }

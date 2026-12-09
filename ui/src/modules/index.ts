@@ -12,7 +12,7 @@ import type { UiModule } from './types';
  * To add a module, make its folder here and add it to this list.
  */
 /** The last build phase that is done. Modules from later phases stay hidden until it is theirs. */
-export const BUILT_PHASE = 6;
+export const BUILT_PHASE = 7;
 
 /** Whether a module's phase is built, so its screens, actions and switch show. */
 export function isBuilt(phase: number | undefined) {

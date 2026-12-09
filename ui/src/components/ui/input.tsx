@@ -3,9 +3,9 @@ import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes 
 import { cn } from '@/lib/utils';
 
 const box =
-  'rounded-[var(--radius-control)] border border-field bg-raised px-2.5 text-body text-ink placeholder:text-muted transition-colors duration-150 hover:bg-[#3a3a3e] focus:border-action-text focus:bg-page focus:outline-none disabled:opacity-50';
+  'rounded-[var(--radius-control)] border border-field bg-raised px-2.5 text-body text-ink placeholder:text-muted transition-colors duration-150 hover:bg-[#3a3a3e] focus:border-action-text focus:bg-page focus:shadow-[inset_0_-2px_0_0_var(--color-action-text)] focus:outline-none disabled:opacity-50';
 
-/** A text box: a raised surface with a hairline, and a Teal edge while typing in it. */
+/** A text box: a raised surface with a hairline, and a Teal edge and underline while it has focus, as in Windows 11. */
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn(box, 'h-8', className)} {...props} />;
 }

@@ -1,5 +1,6 @@
 //! Small things the app remembers: whether tasks are paused, the ticks last used in the
-//! confirmation box, and the keys of the app's own shortcuts.
+//! confirmation box, the keys of the app's own shortcuts, and the general settings
+//! (how long Activity keeps runs, and quiet notifications).
 
 use std::collections::BTreeMap;
 
@@ -13,6 +14,61 @@ use crate::Result;
 
 const PAUSED: &str = "tasks.paused";
 const APP_SHORTCUTS: &str = "shortcuts.app";
+const GENERAL: &str = "app.general";
+
+/// The shortest time Activity can keep runs: as long as Undo works, and then some.
+pub const FEWEST_ACTIVITY_DAYS: u32 = 30;
+
+/// Settings for the app as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct General {
+    /// How many days Activity keeps a run. `None` keeps every run.
+    pub activity_days: Option<u32>,
+    /// Notifications only when something needs the user: a run that failed, or one
+    /// waiting for an answer. Windows' Do not disturb holds them back either way.
+    pub quiet: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        General {
+            activity_days: Some(90),
+            quiet: false,
+        }
+    }
+}
+
+/// The general settings, as saved.
+pub fn general(store: &Store) -> Result<General> {
+    Ok(store
+        .setting(GENERAL)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+/// Saves the general settings. Activity keeps runs for at least 30 days, so Undo still
+/// has its lines.
+pub fn set_general(store: &Store, general: General) -> Result<General> {
+    let general = General {
+        activity_days: general.activity_days.map(|days| days.max(FEWEST_ACTIVITY_DAYS)),
+        ..general
+    };
+    let json = serde_json::to_string(&general).expect("settings always serialize");
+    store.set_setting(GENERAL, &json)?;
+    Ok(general)
+}
+
+/// Forgets the runs Activity no longer keeps. Returns how many went.
+pub fn forget_old_runs(store: &Store, now: Timestamp) -> Result<usize> {
+    let Some(days) = general(store)?.activity_days else {
+        return Ok(0);
+    };
+    let before = now
+        .checked_sub(jiff::SignedDuration::from_hours(i64::from(days) * 24))
+        .unwrap_or(Timestamp::MIN);
+    Ok(store.forget_runs_before(before)?)
+}
 
 fn last_settings_key(kind: &str) -> String {
     format!("steps.{kind}.last")
@@ -131,6 +187,73 @@ mod tests {
         assert_eq!(paused(&store, hour_later).unwrap(), Some(Paused::TurnedOn));
         set_paused(&store, None).unwrap();
         assert_eq!(paused(&store, now()).unwrap(), None);
+    }
+
+    #[test]
+    fn activity_keeps_90_days_unless_changed() {
+        let (store, _registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let days_ago = |days: i64| now() - jiff::SignedDuration::from_hours(days * 24);
+        for days in [200, 100, 60, 10] {
+            let run = store
+                .start_run(None, "Clear Temp folder", "schedule", days_ago(days))
+                .unwrap();
+            store
+                .add_activity(
+                    run,
+                    days_ago(days),
+                    &[handyman_store::ActivityEntry {
+                        kind: "deleted".into(),
+                        path: Some("C:\\Temp\\a.log".into()),
+                        detail: None,
+                        bytes: Some(1),
+                    }],
+                )
+                .unwrap();
+            store
+                .finish_run(
+                    run,
+                    handyman_store::Outcome::Done,
+                    days_ago(days),
+                    Default::default(),
+                    "Deleted 1 item",
+                )
+                .unwrap();
+        }
+        // A run still going is never forgotten.
+        store.start_run(None, "Long", "schedule", days_ago(300)).unwrap();
+
+        assert_eq!(general(&store).unwrap(), General::default());
+        assert_eq!(forget_old_runs(&store, now()).unwrap(), 2);
+        assert_eq!(store.runs(10, None).unwrap().len(), 3);
+
+        // At least 30 days, so Undo keeps its lines.
+        let saved = set_general(
+            &store,
+            General {
+                activity_days: Some(7),
+                quiet: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            saved,
+            General {
+                activity_days: Some(30),
+                quiet: true
+            }
+        );
+        assert_eq!(forget_old_runs(&store, now()).unwrap(), 1);
+
+        set_general(
+            &store,
+            General {
+                activity_days: None,
+                quiet: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(forget_old_runs(&store, now()).unwrap(), 0);
     }
 
     #[test]

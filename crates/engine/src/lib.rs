@@ -27,13 +27,15 @@ pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use prefs::{
-    Paused, app_shortcuts, last_settings, paused, set_app_shortcut, set_last_settings, set_paused, tasks_only_using,
+    FEWEST_ACTIVITY_DAYS, General, Paused, app_shortcuts, forget_old_runs, general, last_settings, paused,
+    set_app_shortcut, set_general, set_last_settings, set_paused, tasks_only_using,
 };
 pub use run::{ACTION, RunRequest, RunResult, Runner};
 pub use saved::{
-    NewFileTask, ShortcutTask, add_never_touch, app_lists, finish_setup, make_ready_made_tasks, module_is_on,
-    modules_on, never_touch_list, never_touch_rules, new_file_tasks, remove_never_touch, save_task, set_app_lists,
-    set_module_on, set_task_enabled, setup_done, shortcut_tasks,
+    Choices, NewFileTask, ShortcutTask, add_never_touch, app_lists, choices, duplicate_task, finish_setup,
+    make_ready_made_tasks, module_is_on, modules_on, never_touch_list, never_touch_rules, new_file_tasks, own_files,
+    remove_never_touch, save_task, set_app_lists, set_module_on, set_own_files, set_task_enabled, setup_done,
+    shortcut_tasks,
 };
 pub use undo::{Undone, undo_activity};
 

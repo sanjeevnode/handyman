@@ -96,6 +96,8 @@ fn main() {
             let store = Store::open(&data_folder.join("handyman.db"))?;
             // Runs cut short when Handyman last closed or crashed.
             store.close_unfinished_runs(Timestamp::now())?;
+            // Runs older than Activity keeps (90 days unless changed in Settings).
+            handyman_engine::forget_old_runs(&store, Timestamp::now())?;
             let modules = handyman_modules::registry();
             // Ready-made tasks from modules this copy hasn't met before. They start off.
             make_ready_made_tasks(&store, &modules, Timestamp::now())?;
@@ -139,6 +141,11 @@ fn main() {
             commands::setup_finish,
             commands::drive_space,
             commands::step_suggestions,
+            commands::pick_path,
+            commands::general_get,
+            commands::general_set,
+            commands::own_files_get,
+            commands::own_files_set,
             commands::modules_list,
             commands::set_module_on,
             commands::never_touch_list,
@@ -147,6 +154,7 @@ fn main() {
             tasks::tasks_list,
             tasks::task_get,
             tasks::task_save,
+            tasks::task_duplicate,
             tasks::task_delete,
             tasks::task_set_enabled,
             tasks::activity_undo,

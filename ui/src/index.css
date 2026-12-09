@@ -20,10 +20,11 @@
   --color-hover: rgb(255 255 255 / 0.05);
   --color-selected: rgb(255 255 255 / 0.07);
 
-  /* Text: primary, secondary, muted */
-  --color-ink: #ededef; /* 14.6:1 on cards */
-  --color-soft: #b4b4ba; /* 8.4:1 */
-  --color-muted: #8d8d94; /* 5.0:1 */
+  /* Text: primary, secondary, muted. Contrast on cards; every one is at least 4.5:1 on
+     every surface, raised text boxes and hovered rows included. */
+  --color-ink: #ededef; /* 12.2:1 */
+  --color-soft: #b4b4ba; /* 6.9:1 */
+  --color-muted: #9e9ea5; /* 5.4:1, and 4.6:1 on raised */
 
   /* Hairlines */
   --color-line: rgb(255 255 255 / 0.07);

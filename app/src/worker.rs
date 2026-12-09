@@ -220,8 +220,18 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
     }
 }
 
-/// A short Windows notification with how a run went.
+/// A short Windows notification with how a run went. In quiet mode, only a run that
+/// failed or is waiting for the user says anything. Windows' Do not disturb holds
+/// notifications back either way.
 fn notify(app: &AppHandle, result: &Reply, started_by: StartedBy) {
+    let quiet = {
+        let state = app.state::<AppState>();
+        handyman_engine::general(&handyman_engine::lock(&state.store)).is_ok_and(|general| general.quiet)
+    };
+    let fine = matches!(result, Ok(RunResult::Recorded { run }) if matches!(run.outcome, Some(Outcome::Done | Outcome::Stopped)));
+    if quiet && fine {
+        return;
+    }
     let (title, body) = match result {
         Ok(RunResult::Quiet) => return,
         Ok(RunResult::Recorded { run }) => {
