@@ -1,0 +1,24 @@
+[package]
+name = "handyman-engine"
+description = "The task engine: saves tasks, works out which are due, and runs them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+handyman-module.workspace = true
+handyman-scheduler.workspace = true
+handyman-store.workspace = true
+handyman-tasks.workspace = true
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

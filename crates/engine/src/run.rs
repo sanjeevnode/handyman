@@ -1,0 +1,581 @@
+//! Running a task, from checks to the activity log.
+
+use std::sync::Mutex;
+
+use handyman_module::{Change, ItemOutcome, PlanItem, Registry};
+use handyman_store::{ActivityEntry, Outcome, RunRow, Store, StoreError, TaskRow, Timestamp};
+use handyman_tasks::Recipe;
+use serde::Serialize;
+
+use crate::{
+    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, lock, modules_on, plan_recipe, unmet_condition,
+};
+
+/// Activity lines are written in batches of this many, so a run that deletes thousands
+/// of files doesn't write to the database once per file.
+const BATCH: usize = 200;
+
+/// A request to run a task.
+#[derive(Debug, Clone)]
+pub struct RunRequest {
+    pub task_id: i64,
+    pub started_by: StartedBy,
+    /// A plan the user looked at in the preview and said yes to, less anything they
+    /// unticked. The run acts on exactly these items and no others.
+    pub approved: Option<TaskPlan>,
+    /// The user said yes to shutting down or closing everything.
+    pub confirmed: bool,
+}
+
+impl RunRequest {
+    pub fn new(task_id: i64, started_by: StartedBy) -> Self {
+        RunRequest {
+            task_id,
+            started_by,
+            approved: None,
+            confirmed: false,
+        }
+    }
+}
+
+/// How a request to run went.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "result", rename_all = "camelCase")]
+pub enum RunResult {
+    /// It ran, or was skipped, failed or stopped. The run is in the activity log.
+    Recorded { run: RunRow },
+    /// It would delete or move files and the user hasn't seen its preview yet. Nothing
+    /// changed. A run the user didn't start records that it waited, in `run`.
+    NeedsPreview { plan: TaskPlan, run: Option<RunRow> },
+    /// It would end the user's work, so it needs a yes first. Nothing changed.
+    NeedsConfirm { plan: TaskPlan },
+}
+
+/// Runs tasks. Holds the database lock only for moments, never while files are scanned
+/// or changed, so the window stays quick while a task runs.
+pub struct Runner<'a> {
+    pub store: &'a Mutex<Store>,
+    pub registry: &'a Registry,
+    pub machine: &'a dyn Machine,
+}
+
+impl Runner<'_> {
+    /// Runs one task. A problem before anything starts comes back as an `Err` when the
+    /// user started the run (to show them); otherwise it is recorded as a failed run.
+    pub fn run(&self, request: RunRequest, stop: &StopFlag) -> Result<RunResult> {
+        let task = lock(self.store)
+            .task(request.task_id)?
+            .ok_or(EngineError::NoTask(request.task_id))?;
+        let by_user = request.started_by.by_the_user();
+        match self.prepare(&task, &request, stop) {
+            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop),
+            Ok(Prepared::Skip(why)) => self.record(&task, request.started_by, Outcome::Skipped, &why),
+            Ok(Prepared::Confirm(plan)) => Ok(RunResult::NeedsConfirm { plan }),
+            Ok(Prepared::Preview(plan)) if by_user => Ok(RunResult::NeedsPreview { plan, run: None }),
+            Ok(Prepared::Preview(plan)) => {
+                let why = "Waiting for you to look at the preview. Nothing was changed.";
+                let RunResult::Recorded { run } = self.record(&task, request.started_by, Outcome::Skipped, why)? else {
+                    unreachable!("record always returns Recorded")
+                };
+                Ok(RunResult::NeedsPreview { plan, run: Some(run) })
+            }
+            Err(error @ EngineError::Store(_)) => Err(error),
+            Err(error) if by_user => Err(error),
+            Err(EngineError::Stopped) => self.record(
+                &task,
+                request.started_by,
+                Outcome::Stopped,
+                "Stopped before anything changed.",
+            ),
+            Err(error) => self.record(&task, request.started_by, Outcome::Failed, &error.to_string()),
+        }
+    }
+
+    fn prepare(&self, task: &TaskRow, request: &RunRequest, stop: &StopFlag) -> Result<Prepared> {
+        let recipe = Recipe::from_json(&task.recipe)?;
+        if !request.started_by.by_the_user()
+            && let Some(why) = unmet_condition(&recipe.conditions, self.machine)
+        {
+            return Ok(Prepared::Skip(why));
+        }
+
+        let on = modules_on(&lock(self.store), self.registry)?;
+        let is_on = |id: &str| on.contains(&id);
+        let approved = request.approved.clone().filter(|plan| plan.task_id == Some(task.id));
+        let plan = match approved {
+            Some(plan) => {
+                // Steps whose module was turned off since the preview don't run.
+                for step in &plan.steps {
+                    self.registry.check_step(&step.step, is_on)?;
+                }
+                lock(self.store).approve_preview(task.id, Timestamp::now())?;
+                plan
+            }
+            None => plan_recipe(self.registry, Some(task.id), &recipe, is_on, stop, Timestamp::now())?,
+        };
+
+        if plan.needs_confirm() && !request.confirmed {
+            return Ok(Prepared::Confirm(plan));
+        }
+        if plan.needs_preview() && task.preview_approved_at.is_none() && request.approved.is_none() {
+            return Ok(Prepared::Preview(plan));
+        }
+        Ok(Prepared::Act(plan))
+    }
+
+    /// Records a run that changed nothing.
+    fn record(&self, task: &TaskRow, started_by: StartedBy, outcome: Outcome, summary: &str) -> Result<RunResult> {
+        let store = lock(self.store);
+        let now = Timestamp::now();
+        let id = store.start_run(Some(task.id), &task.name, started_by.as_str(), now)?;
+        store.finish_run(id, outcome, now, 0, summary)?;
+        let run = store.run(id)?.ok_or(EngineError::NoTask(task.id))?;
+        Ok(RunResult::Recorded { run })
+    }
+
+    fn act(&self, task: &TaskRow, started_by: StartedBy, plan: &TaskPlan, stop: &StopFlag) -> Result<RunResult> {
+        let run_id = lock(self.store).start_run(Some(task.id), &task.name, started_by.as_str(), Timestamp::now())?;
+        let mut log = Log::new(self.store, run_id);
+        for step in &plan.steps {
+            for skipped in &step.plan.skipped {
+                log.skipped += 1;
+                log.push(ActivityEntry {
+                    kind: "skipped".into(),
+                    path: skipped.path.as_ref().map(|path| path.display().to_string()),
+                    detail: Some(skipped.why.clone()),
+                    bytes: None,
+                });
+            }
+        }
+
+        let mut outcome = Outcome::Done;
+        let mut failure = None;
+        for planned in &plan.steps {
+            if stop.is_stopped() {
+                outcome = Outcome::Stopped;
+                break;
+            }
+            if planned.plan.items.is_empty() {
+                continue;
+            }
+            let Some(module) = self.registry.owner_of(&planned.step.kind) else {
+                outcome = Outcome::Failed;
+                failure = Some(format!("No module offers \"{}\".", planned.step.kind));
+                break;
+            };
+            let items = &planned.plan.items;
+            let result = module.act(&planned.step, items, stop, &mut |index, item_outcome| {
+                if let Some(item) = items.get(index) {
+                    log.item(item, item_outcome);
+                }
+            });
+            if let Err(message) = result {
+                outcome = Outcome::Failed;
+                failure = Some(format!("{}: {message}", planned.name));
+                break;
+            }
+            if stop.is_stopped() {
+                outcome = Outcome::Stopped;
+                break;
+            }
+        }
+
+        let summary = log.summary(outcome, failure.as_deref());
+        let freed = log.freed;
+        log.flush();
+        if let Some(error) = log.error.take() {
+            return Err(error.into());
+        }
+        let store = lock(self.store);
+        store.finish_run(run_id, outcome, Timestamp::now(), freed, &summary)?;
+        let run = store.run(run_id)?.ok_or(EngineError::NoTask(task.id))?;
+        Ok(RunResult::Recorded { run })
+    }
+}
+
+enum Prepared {
+    Act(TaskPlan),
+    Skip(String),
+    Preview(TaskPlan),
+    Confirm(TaskPlan),
+}
+
+/// Collects a run's activity lines and counts, and writes them in batches.
+struct Log<'a> {
+    store: &'a Mutex<Store>,
+    run_id: i64,
+    pending: Vec<ActivityEntry>,
+    error: Option<StoreError>,
+    freed: u64,
+    done: Vec<(Change, usize)>,
+    skipped: usize,
+    failed: usize,
+}
+
+impl<'a> Log<'a> {
+    fn new(store: &'a Mutex<Store>, run_id: i64) -> Self {
+        Log {
+            store,
+            run_id,
+            pending: Vec::new(),
+            error: None,
+            freed: 0,
+            done: Vec::new(),
+            skipped: 0,
+            failed: 0,
+        }
+    }
+
+    fn item(&mut self, item: &PlanItem, outcome: ItemOutcome) {
+        let path = item.path.as_ref().map(|path| path.display().to_string());
+        let entry = match outcome {
+            ItemOutcome::Done { freed } => {
+                self.freed += freed;
+                match self.done.iter_mut().find(|(change, _)| *change == item.change) {
+                    Some((_, count)) => *count += 1,
+                    None => self.done.push((item.change, 1)),
+                }
+                let detail = match item.change {
+                    Change::Move => item.to.as_ref().map(|to| to.display().to_string()),
+                    _ => item.detail.clone(),
+                };
+                ActivityEntry {
+                    kind: done_kind(item.change).into(),
+                    path,
+                    detail,
+                    bytes: Some(freed),
+                }
+            }
+            ItemOutcome::Skipped(why) => {
+                self.skipped += 1;
+                ActivityEntry {
+                    kind: "skipped".into(),
+                    path,
+                    detail: Some(why),
+                    bytes: None,
+                }
+            }
+            ItemOutcome::Failed(why) => {
+                self.failed += 1;
+                ActivityEntry {
+                    kind: "failed".into(),
+                    path,
+                    detail: Some(why),
+                    bytes: None,
+                }
+            }
+        };
+        self.push(entry);
+    }
+
+    fn push(&mut self, entry: ActivityEntry) {
+        self.pending.push(entry);
+        if self.pending.len() >= BATCH {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() || self.error.is_some() {
+            return;
+        }
+        let result = lock(self.store).add_activity(self.run_id, Timestamp::now(), &self.pending);
+        self.pending.clear();
+        if let Err(error) = result {
+            self.error = Some(error);
+        }
+    }
+
+    /// One line for the activity list, such as "Deleted 412 items, 3 skipped".
+    fn summary(&self, outcome: Outcome, failure: Option<&str>) -> String {
+        let mut parts: Vec<String> = self
+            .done
+            .iter()
+            .map(|(change, count)| done_words(*change, *count))
+            .collect();
+        if self.skipped > 0 {
+            parts.push(format!("{} skipped", self.skipped));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed", self.failed));
+        }
+        let what = if parts.is_empty() {
+            "Nothing to do".to_string()
+        } else {
+            parts.join(", ")
+        };
+        match (outcome, failure) {
+            (_, Some(failure)) => format!("{failure} ({what})"),
+            (Outcome::Stopped, None) => format!("Stopped. {what}"),
+            _ => what,
+        }
+    }
+}
+
+fn done_kind(change: Change) -> &'static str {
+    match change {
+        Change::DeleteForever => "deleted",
+        Change::ToRecycleBin => "recycled",
+        Change::Move => "moved",
+        Change::CloseApp => "closed",
+        Change::RunCommand => "ran",
+        Change::Power => "power",
+    }
+}
+
+fn done_words(change: Change, count: usize) -> String {
+    let plural = |one: &str, many: &str| {
+        if count == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{count} {many}")
+        }
+    };
+    match change {
+        Change::DeleteForever => format!("Deleted {}", plural("item", "items")),
+        Change::ToRecycleBin => format!("Sent {} to the Recycle Bin", plural("item", "items")),
+        Change::Move => format!("Moved {}", plural("file", "files")),
+        Change::CloseApp => format!("Closed {}", plural("app", "apps")),
+        Change::RunCommand => format!("Ran {}", plural("command", "commands")),
+        Change::Power => "Done".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+    use crate::{save_task, set_module_on};
+    use handyman_tasks::Condition;
+
+    fn runner<'a>(store: &'a Mutex<Store>, registry: &'a Registry, machine: &'a FakeMachine) -> Runner<'a> {
+        Runner {
+            store,
+            registry,
+            machine,
+        }
+    }
+
+    fn recorded(result: RunResult) -> RunRow {
+        match result {
+            RunResult::Recorded { run } => run,
+            other => panic!("expected a recorded run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn first_run_shows_the_preview_then_deletes_exactly_what_was_approved() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10), ("b.tmp", 20), ("keep.tmp", 40)]);
+        let recipe = delete_files_recipe(&dir.path().display().to_string());
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+
+        let result = runner
+            .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
+            .unwrap();
+        let RunResult::NeedsPreview { mut plan, run: None } = result else {
+            panic!("expected a preview")
+        };
+        assert_eq!(plan.item_count(), 3);
+        assert!(files.iter().all(|file| file.exists()), "the preview changes nothing");
+        assert_eq!(
+            lock(&store).runs(10, None).unwrap(),
+            [],
+            "a preview the user asked for isn't logged"
+        );
+
+        // A file that arrives after the preview isn't in the approved plan.
+        let late = make_files(dir.path(), &[("late.tmp", 5)]);
+        plan.keep(&[files[2].clone()]);
+        let request = RunRequest {
+            approved: Some(plan),
+            ..RunRequest::new(task.id, StartedBy::Button)
+        };
+        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+
+        assert_eq!(run.outcome, Some(Outcome::Done));
+        assert_eq!(run.freed_bytes, 30);
+        assert_eq!(run.summary.as_deref(), Some("Deleted 2 items, 1 skipped"));
+        assert!(!files[0].exists() && !files[1].exists());
+        assert!(files[2].exists(), "unticked in the preview");
+        assert!(late[0].exists(), "not in the preview");
+
+        let log = lock(&store).activity(run.id).unwrap();
+        let kinds: Vec<_> = log.iter().map(|line| line.entry.kind.as_str()).collect();
+        assert_eq!(kinds, ["skipped", "deleted", "deleted"]);
+        assert!(
+            lock(&store)
+                .task(task.id)
+                .unwrap()
+                .unwrap()
+                .preview_approved_at
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn once_approved_a_scheduled_run_acts_without_asking() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10)]);
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+        lock(&store).approve_preview(task.id, now()).unwrap();
+
+        let run = recorded(
+            runner(&store, &registry, &machine)
+                .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(run.outcome, Some(Outcome::Done));
+        assert_eq!(run.started_by, "schedule");
+        assert!(!files[0].exists());
+    }
+
+    #[test]
+    fn a_scheduled_run_that_needs_a_preview_waits_and_says_so() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10)]);
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+
+        let result = runner(&store, &registry, &machine)
+            .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+            .unwrap();
+        let RunResult::NeedsPreview { run: Some(run), .. } = result else {
+            panic!("expected a logged wait")
+        };
+        assert_eq!(run.outcome, Some(Outcome::Skipped));
+        assert!(files[0].exists());
+    }
+
+    #[test]
+    fn conditions_hold_back_scheduled_runs_but_not_the_button() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine {
+            plugged_in: Some(false),
+            idle_minutes: Some(0),
+            free_gb: Some(100),
+        };
+        make_files(dir.path(), &[("a.tmp", 10)]);
+        let mut recipe = delete_files_recipe(&dir.path().display().to_string());
+        recipe.conditions = vec![Condition::PluggedIn];
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+
+        let run = recorded(
+            runner
+                .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(run.outcome, Some(Outcome::Skipped));
+        assert!(run.summary.unwrap().contains("on battery"));
+
+        let pressed = runner
+            .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
+            .unwrap();
+        assert!(matches!(pressed, RunResult::NeedsPreview { .. }));
+    }
+
+    #[test]
+    fn stop_leaves_the_rest_alone() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10), ("b.tmp", 10), ("c.tmp", 10)]);
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+        lock(&store).approve_preview(task.id, now()).unwrap();
+
+        // The fake module stops itself after the first file, as if Stop was pressed then.
+        let stop = StopFlag::new();
+        STOP_AFTER_ONE.with(|flag| flag.set(true));
+        let run = recorded(
+            runner(&store, &registry, &machine)
+                .run(RunRequest::new(task.id, StartedBy::Button), &stop)
+                .unwrap(),
+        );
+        STOP_AFTER_ONE.with(|flag| flag.set(false));
+
+        assert_eq!(run.outcome, Some(Outcome::Stopped));
+        assert_eq!(run.summary.as_deref(), Some("Stopped. Deleted 1 item"));
+        assert_eq!(files.iter().filter(|file| file.exists()).count(), 2);
+    }
+
+    #[test]
+    fn a_module_turned_off_fails_a_scheduled_run_and_refuses_the_button() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+        set_module_on(&lock(&store), "files", false).unwrap();
+        let runner = runner(&store, &registry, &machine);
+
+        assert!(matches!(
+            runner.run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new()),
+            Err(EngineError::Step(_))
+        ));
+        let run = recorded(
+            runner
+                .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(run.outcome, Some(Outcome::Failed));
+        assert!(run.summary.unwrap().contains("turned off"));
+    }
+
+    #[test]
+    fn power_steps_need_a_yes() {
+        let (store, registry, _dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.steps = vec![serde_json::from_str(r#"{"type":"fakeShutDown"}"#).unwrap()];
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+
+        let asked = runner
+            .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
+            .unwrap();
+        assert!(matches!(asked, RunResult::NeedsConfirm { .. }));
+        let request = RunRequest {
+            confirmed: true,
+            ..RunRequest::new(task.id, StartedBy::Button)
+        };
+        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+        assert_eq!(run.summary.as_deref(), Some("Done"));
+    }
+
+    #[test]
+    fn a_missing_task_is_an_error() {
+        let (store, registry, _dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let result = runner(&store, &registry, &machine).run(RunRequest::new(99, StartedBy::Button), &StopFlag::new());
+        assert!(matches!(result, Err(EngineError::NoTask(99))));
+    }
+}

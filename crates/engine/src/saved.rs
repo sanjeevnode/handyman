@@ -1,0 +1,135 @@
+//! Saving tasks and turning modules on and off.
+
+use handyman_module::Registry;
+use handyman_store::{Store, StoreError, TaskRow, Timestamp};
+use handyman_tasks::Recipe;
+
+use crate::{EngineError, Result};
+
+fn module_key(id: &str) -> String {
+    format!("module.{id}.on")
+}
+
+/// Whether a module is on: the user's choice, or the module's default. Unknown ids are off.
+pub fn module_is_on(store: &Store, registry: &Registry, id: &str) -> std::result::Result<bool, StoreError> {
+    let Some(module) = registry.get(id) else {
+        return Ok(false);
+    };
+    Ok(match store.setting(&module_key(id))? {
+        Some(value) => value == "true",
+        None => module.info().on_by_default,
+    })
+}
+
+/// The ids of the modules that are on.
+pub fn modules_on(store: &Store, registry: &Registry) -> std::result::Result<Vec<&'static str>, StoreError> {
+    let mut on = Vec::new();
+    for module in registry.modules() {
+        let id = module.info().id;
+        if module_is_on(store, registry, id)? {
+            on.push(id);
+        }
+    }
+    Ok(on)
+}
+
+/// Turns a module on or off.
+pub fn set_module_on(store: &Store, id: &str, on: bool) -> std::result::Result<(), StoreError> {
+    store.set_setting(&module_key(id), if on { "true" } else { "false" })
+}
+
+/// Checks a recipe and saves it, as a new task (`id` None) or over an existing one.
+///
+/// A step's settings must be right even if its module is off, so turning the module on
+/// later just works. When the steps change, the preview approval is cleared, so the
+/// next run shows the preview again.
+pub fn save_task(
+    store: &Store,
+    registry: &Registry,
+    id: Option<i64>,
+    recipe: &Recipe,
+    now: Timestamp,
+) -> Result<TaskRow> {
+    recipe.check()?;
+    registry.check_recipe(recipe, |_| true)?;
+    let json = recipe.to_json()?;
+    let id = match id {
+        None => store.add_task(recipe.name.trim(), recipe.enabled, &json, now)?,
+        Some(id) => {
+            let old = store.task(id)?.ok_or(EngineError::NoTask(id))?;
+            let old_steps = Recipe::from_json(&old.recipe).ok().map(|old| old.steps);
+            store.update_task(id, recipe.name.trim(), recipe.enabled, &json, now)?;
+            if old_steps.as_ref() != Some(&recipe.steps) {
+                store.clear_preview_approval(id)?;
+            }
+            id
+        }
+    };
+    store.task(id)?.ok_or(EngineError::NoTask(id))
+}
+
+/// Turns a task on or off, keeping the recipe's own `enabled` in step.
+pub fn set_task_enabled(store: &Store, id: i64, enabled: bool, now: Timestamp) -> Result<TaskRow> {
+    let task = store.task(id)?.ok_or(EngineError::NoTask(id))?;
+    let mut recipe = Recipe::from_json(&task.recipe)?;
+    recipe.enabled = enabled;
+    store.update_task(id, &task.name, enabled, &recipe.to_json()?, now)?;
+    store.task(id)?.ok_or(EngineError::NoTask(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    #[test]
+    fn changing_the_steps_clears_the_preview_approval() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut recipe = delete_files_recipe("C:\\a");
+        let task = save_task(&store, &registry, None, &recipe, now()).unwrap();
+        store.approve_preview(task.id, now()).unwrap();
+
+        recipe.name = "Renamed".into();
+        let task = save_task(&store, &registry, Some(task.id), &recipe, now()).unwrap();
+        assert!(task.preview_approved_at.is_some(), "a new name keeps the approval");
+
+        let recipe = delete_files_recipe("C:\\b");
+        let task = save_task(&store, &registry, Some(task.id), &recipe, now()).unwrap();
+        assert_eq!(task.preview_approved_at, None, "new steps need a new preview");
+        assert_eq!(task.name, "Delete files");
+    }
+
+    #[test]
+    fn refuses_bad_step_settings_even_when_the_module_is_off() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        set_module_on(&store, "files", false).unwrap();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.steps[0].params.remove("folder");
+        assert!(matches!(
+            save_task(&store, &registry, None, &recipe, now()),
+            Err(EngineError::Step(_))
+        ));
+    }
+
+    #[test]
+    fn turning_a_task_off_updates_the_recipe_too() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let task = save_task(&store, &registry, None, &delete_files_recipe("C:\\a"), now()).unwrap();
+        let task = set_task_enabled(&store, task.id, false, now()).unwrap();
+        assert!(!task.enabled);
+        assert!(!Recipe::from_json(&task.recipe).unwrap().enabled);
+    }
+
+    #[test]
+    fn modules_use_their_default_until_changed() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        assert_eq!(modules_on(&store, &registry).unwrap(), ["files", "power"]);
+        set_module_on(&store, "power", false).unwrap();
+        assert_eq!(modules_on(&store, &registry).unwrap(), ["files"]);
+        assert!(!module_is_on(&store, &registry, "nope").unwrap());
+    }
+}

@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 # Shared core
+handyman-engine = { path = "crates/engine" }
 handyman-module = { path = "crates/module" }
 handyman-ops = { path = "crates/ops" }
 handyman-safety = { path = "crates/safety" }
@@ -30,6 +31,7 @@ handyman-mod-power = { path = "modules/power" }
 handyman-mod-shortcuts = { path = "modules/shortcuts" }
 handyman-mod-ssh = { path = "modules/ssh" }
 
+jiff = { version = "1.1", features = ["serde"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

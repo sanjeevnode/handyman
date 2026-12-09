@@ -1399,6 +1399,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "handyman-engine"
+version = "0.1.0"
+dependencies = [
+ "handyman-module",
+ "handyman-scheduler",
+ "handyman-store",
+ "handyman-tasks",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "handyman-mod-cleaning"
 version = "0.1.0"
 dependencies = [
@@ -1473,6 +1488,7 @@ name = "handyman-module"
 version = "0.1.0"
 dependencies = [
  "handyman-tasks",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1508,12 +1524,18 @@ version = "0.1.0"
 [[package]]
 name = "handyman-scheduler"
 version = "0.1.0"
+dependencies = [
+ "handyman-tasks",
+ "jiff 1.1.1",
+]
 
 [[package]]
 name = "handyman-store"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "rusqlite",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
 ]

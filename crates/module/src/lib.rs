@@ -9,11 +9,16 @@
 //! Each module can be turned off in Settings. Its screens and tray items then hide, and
 //! tasks that use its actions don't run.
 //!
-//! Phase 1 adds planning and acting to [`Module`], for the task engine to call.
+//! When a task runs, the engine asks the owning module to [`Module::plan`] each step
+//! (look, change nothing) and then to [`Module::act`] on the plan. See [`work`].
 
 use handyman_tasks::{Recipe, Step};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+pub mod work;
+
+pub use work::{Change, ItemOutcome, PlanContext, PlanItem, SkippedItem, StepPlan, StopFlag};
 
 /// Which release an action ships in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,6 +103,44 @@ pub trait Module: Send + Sync {
     /// Checks one step's settings. Only called with a kind from [`Module::actions`].
     /// The message is shown to the user, so write it as a plain sentence.
     fn check_step(&self, step: &Step) -> Result<(), String>;
+
+    /// Works out what a step would change, without changing anything. Only called with
+    /// a step that passed [`Module::check_step`]. Safety rules (never-touch areas, links,
+    /// cloud files, files in use) apply here: anything refused goes in `skipped`.
+    ///
+    /// Until a module's phase builds this, it says so.
+    fn plan(&self, step: &Step, cx: &PlanContext<'_>) -> Result<StepPlan, String> {
+        let _ = cx;
+        Err(not_built_yet(self, step))
+    }
+
+    /// Carries out a plan, item by item, calling `report` with each item's index in
+    /// `items` and how it went. Check `stop` between items and return early when it is
+    /// set. Each item is checked again before it is changed: if it changed since the
+    /// plan, it is skipped. An `Err` means the whole step failed.
+    fn act(
+        &self,
+        step: &Step,
+        items: &[PlanItem],
+        stop: &StopFlag,
+        report: &mut dyn FnMut(usize, ItemOutcome),
+    ) -> Result<(), String> {
+        let _ = (items, stop, report);
+        Err(not_built_yet(self, step))
+    }
+}
+
+/// The message for an action whose module's phase hasn't built it yet.
+fn not_built_yet<M: Module + ?Sized>(module: &M, step: &Step) -> String {
+    let name = module
+        .actions()
+        .iter()
+        .find(|action| action.kind == step.kind)
+        .map_or(step.kind.as_str(), |action| action.name);
+    format!(
+        "\"{name}\" isn't built yet. It comes in phase {} of the build plan.",
+        module.info().phase
+    )
 }
 
 /// Reads a step's settings into an action's settings type, with a readable error.
@@ -281,6 +324,22 @@ mod tests {
             registry.check_step(&step(r#"{"type":"wait","seconds":5}"#), |_| false),
             Err(StepError::ModuleOff { .. })
         ));
+    }
+
+    #[test]
+    fn plan_and_act_say_when_they_are_not_built_yet() {
+        let fake = Fake { id: "a", actions: WAIT };
+        let wait = step(r#"{"type":"wait","seconds":5}"#);
+        let stop = StopFlag::new();
+        let cx = PlanContext {
+            stop: &stop,
+            conditions: &[],
+        };
+        assert_eq!(
+            fake.plan(&wait, &cx),
+            Err("\"Wait\" isn't built yet. It comes in phase 0 of the build plan.".into())
+        );
+        assert!(fake.act(&wait, &[], &stop, &mut |_, _| {}).is_err());
     }
 
     #[test]

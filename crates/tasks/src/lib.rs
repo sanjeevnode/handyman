@@ -41,17 +41,37 @@ pub enum Trigger {
     /// The PC starts and the user signs in.
     Startup,
     /// A repeating time.
-    Schedule {
-        repeat: Repeat,
-        #[serde(default)]
-        days: Vec<Weekday>,
-        /// 24-hour local time, such as "21:00".
-        time: String,
-    },
+    Schedule(Schedule),
     /// A new file arrives in a folder.
     NewFile { folder: String },
     /// A global keyboard shortcut, such as "Win+Ctrl+Alt+1".
     Shortcut { keys: String },
+}
+
+/// When a scheduled task runs.
+///
+/// - `daily`: every day at `time`.
+/// - `weekly`: on each of `days` at `time`.
+/// - `monthly`: on the first of `days` in the month (the first Monday, say), or on the
+///   1st when `days` is empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    pub repeat: Repeat,
+    #[serde(default)]
+    pub days: Vec<Weekday>,
+    /// 24-hour local time, such as "21:00".
+    pub time: String,
+    /// If the PC was off at that time, run when it next starts.
+    #[serde(default = "enabled_by_default")]
+    pub catch_up: bool,
+}
+
+impl Schedule {
+    /// The hour and minute of `time`, if it is a valid clock time like "21:00".
+    pub fn clock(&self) -> Option<(i8, i8)> {
+        clock_time(&self.time)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +142,8 @@ pub enum RecipeError {
     StepWithoutType,
     #[error("\"{0}\" is not a time like 21:00")]
     BadTime(String),
+    #[error("a weekly task needs at least one day")]
+    NoDays,
 }
 
 impl Recipe {
@@ -155,25 +177,27 @@ impl Recipe {
             return Err(RecipeError::StepWithoutType);
         }
         for trigger in &self.when {
-            if let Trigger::Schedule { time, .. } = trigger
-                && !is_clock_time(time)
-            {
-                return Err(RecipeError::BadTime(time.clone()));
+            if let Trigger::Schedule(schedule) = trigger {
+                if schedule.clock().is_none() {
+                    return Err(RecipeError::BadTime(schedule.time.clone()));
+                }
+                if schedule.repeat == Repeat::Weekly && schedule.days.is_empty() {
+                    return Err(RecipeError::NoDays);
+                }
             }
         }
         Ok(())
     }
 }
 
-fn is_clock_time(text: &str) -> bool {
-    let Some((hours, minutes)) = text.split_once(':') else {
-        return false;
-    };
+fn clock_time(text: &str) -> Option<(i8, i8)> {
+    let (hours, minutes) = text.split_once(':')?;
     let two_digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
-    two_digits(hours)
-        && two_digits(minutes)
-        && hours.parse::<u8>().is_ok_and(|h| h < 24)
-        && minutes.parse::<u8>().is_ok_and(|m| m < 60)
+    if !two_digits(hours) || !two_digits(minutes) {
+        return None;
+    }
+    let (hours, minutes) = (hours.parse::<i8>().ok()?, minutes.parse::<i8>().ok()?);
+    (hours < 24 && minutes < 60).then_some((hours, minutes))
 }
 
 #[cfg(test)]
@@ -196,11 +220,12 @@ mod tests {
         assert_eq!(recipe.name, "Clean old node_modules");
         assert_eq!(
             recipe.when,
-            vec![Trigger::Schedule {
+            vec![Trigger::Schedule(Schedule {
                 repeat: Repeat::Weekly,
                 days: vec![Weekday::Sun],
-                time: "21:00".into()
-            }]
+                time: "21:00".into(),
+                catch_up: true,
+            })]
         );
         assert_eq!(recipe.conditions, vec![Condition::ProjectNotChangedFor { days: 14 }]);
         assert_eq!(recipe.steps.len(), 1);
@@ -230,6 +255,21 @@ mod tests {
     fn refuses_a_bad_time() {
         let text = DOC_EXAMPLE.replace("21:00", "25:00");
         assert!(matches!(Recipe::from_json(&text), Err(RecipeError::BadTime(_))));
+    }
+
+    #[test]
+    fn weekly_needs_a_day() {
+        let text = DOC_EXAMPLE.replace(r#""days": ["sun"], "#, "");
+        assert!(matches!(Recipe::from_json(&text), Err(RecipeError::NoDays)));
+    }
+
+    #[test]
+    fn reads_clock_times() {
+        assert_eq!(clock_time("21:00"), Some((21, 0)));
+        assert_eq!(clock_time("07:05"), Some((7, 5)));
+        for bad in ["24:00", "7:05", "12:60", "noon", "12:3a"] {
+            assert_eq!(clock_time(bad), None, "{bad}");
+        }
     }
 
     #[test]

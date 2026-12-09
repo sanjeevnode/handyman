@@ -8,7 +8,14 @@
 use std::path::Path;
 use std::time::Duration;
 
+pub use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
+
+mod runs;
+mod tasks;
+
+pub use runs::{ActivityEntry, ActivityRow, Outcome, RunRow};
+pub use tasks::TaskRow;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -71,6 +78,15 @@ pub const MIGRATIONS: &[&str] = &[
         value  TEXT NOT NULL
     );
     "#,
+    // Version 2: the task engine. When the user last approved a task's preview, when the
+    // scheduler last looked at it, and the task's name on each run, so the activity log
+    // still reads well after a task is deleted.
+    r#"
+    ALTER TABLE tasks ADD COLUMN preview_approved_at TEXT;
+    ALTER TABLE tasks ADD COLUMN last_checked_at TEXT;
+    ALTER TABLE runs ADD COLUMN task_name TEXT;
+    CREATE INDEX runs_by_task ON runs(task_id, started_at);
+    "#,
 ];
 
 /// The schema version this build creates and expects.
@@ -81,6 +97,31 @@ pub fn latest_version() -> i64 {
 /// An open Handyman database.
 pub struct Store {
     conn: Connection,
+}
+
+/// Times are stored as UTC text to the second, such as `2026-12-09T09:00:00Z`. One fixed
+/// format keeps them in order when SQLite compares them as text.
+pub(crate) fn stamp(at: Timestamp) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+pub(crate) fn read_time(column: usize, text: &str) -> rusqlite::Result<Timestamp> {
+    text.parse().map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+pub(crate) fn read_optional_time(column: usize, text: Option<String>) -> rusqlite::Result<Option<Timestamp>> {
+    text.map(|text| read_time(column, &text)).transpose()
+}
+
+/// Byte counts are `u64` in Rust and `INTEGER` (signed 64-bit) in SQLite.
+pub(crate) fn to_db(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+pub(crate) fn from_db(bytes: i64) -> u64 {
+    u64::try_from(bytes).unwrap_or(0)
 }
 
 impl Store {
@@ -143,13 +184,6 @@ impl Store {
         )?;
         Ok(())
     }
-
-    /// How many tasks are saved.
-    pub fn task_count(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?)
-    }
 }
 
 #[cfg(test)]
@@ -183,6 +217,25 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), latest_version());
         assert_eq!(store.setting("kept").unwrap().as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_version_1_database_upgrades_and_keeps_its_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handyman.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute("INSERT INTO tasks (name, recipe) VALUES ('Kept', '{}')", [])
+                .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), latest_version());
+        let tasks = store.tasks().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].name, "Kept");
+        assert_eq!(tasks[0].preview_approved_at, None);
     }
 
     #[test]
