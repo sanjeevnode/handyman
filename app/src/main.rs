@@ -94,7 +94,7 @@ fn main() {
         // there, in the background, and the window stays as it is.
         .plugin(tauri_plugin_single_instance::init(
             |app, args, _cwd| match task_to_run(&args) {
-                Some(task_id) => icons::run(app, task_id),
+                Some(task) => icons::run(app, task),
                 None => {
                     let _ = open_main_window(app);
                 }
@@ -158,8 +158,8 @@ fn main() {
             for task in at_startup {
                 state.worker.queue(RunRequest::new(task.task_id, task.started_by));
             }
-            if let Some(task_id) = icon_task {
-                icons::run(app.handle(), task_id);
+            if let Some(task) = icon_task {
+                icons::run(app.handle(), task);
             }
             clock::start(app.handle().clone());
 

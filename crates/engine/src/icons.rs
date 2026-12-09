@@ -1,14 +1,17 @@
 //! Shortcut icons for tasks, on the desktop and in the Start menu, where they can be
-//! pinned to the taskbar. Each starts Handyman with [`RUN_TASK`] and the task's id: the
-//! copy already running runs the task in the background, like its keyboard shortcut,
-//! and the window doesn't open.
+//! pinned to the taskbar. Each starts Handyman with [`RUN_TASK`], the task's id and the
+//! second the task was made: the copy already running runs the task in the background,
+//! like its keyboard shortcut, and the window doesn't open.
+//!
+//! The second is there because SQLite can give a deleted task's id to a new one. A copy
+//! pinned to the taskbar outlives its task, and must not run the new task by mistake.
 //!
 //! Handyman remembers the icons it made, so that renaming a task renames its icons and
 //! deleting the task removes them. The list belongs to this PC: backups leave it out.
 
 use serde::{Deserialize, Serialize};
 
-use handyman_store::Store;
+use handyman_store::{Store, TaskRow};
 
 use crate::Result;
 use crate::share::safe_file_name;
@@ -35,6 +38,8 @@ pub enum Place {
 #[serde(rename_all = "camelCase")]
 pub struct Icon {
     pub task_id: i64,
+    /// The second its task was made, which tells it from a later task with the same id.
+    pub made: i64,
     pub place: Place,
     /// The `.lnk` file.
     pub path: String,
@@ -62,15 +67,41 @@ pub fn set_icons(store: &Store, icons: &[Icon]) -> Result<()> {
     Ok(())
 }
 
+/// Which task an icon runs: its id, and the second it was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IconTask {
+    pub task_id: i64,
+    pub made: i64,
+}
+
+impl IconTask {
+    pub fn of(task: &TaskRow) -> Self {
+        IconTask {
+            task_id: task.id,
+            made: task.created_at.as_second(),
+        }
+    }
+
+    /// Whether `task` is the task the icon was made for, and not a later one that was
+    /// given the same id.
+    pub fn is(&self, task: &TaskRow) -> bool {
+        *self == IconTask::of(task)
+    }
+}
+
 /// The arguments an icon starts Handyman with.
-pub fn run_arguments(task_id: i64) -> String {
-    format!("{RUN_TASK} {task_id}")
+pub fn run_arguments(task: IconTask) -> String {
+    format!("{RUN_TASK} {} {}", task.task_id, task.made)
 }
 
 /// The task an icon asked to run, from Handyman's arguments.
-pub fn task_to_run<S: AsRef<str>>(args: &[S]) -> Option<i64> {
+pub fn task_to_run<S: AsRef<str>>(args: &[S]) -> Option<IconTask> {
     let at = args.iter().position(|arg| arg.as_ref() == RUN_TASK)?;
-    args.get(at + 1)?.as_ref().parse().ok().filter(|id| *id > 0)
+    let number = |n: usize| args.get(at + n)?.as_ref().parse::<i64>().ok();
+    Some(IconTask {
+        task_id: number(1).filter(|id| *id > 0)?,
+        made: number(2)?,
+    })
 }
 
 /// The icon's file name for a task, such as "Clear Temp folder.lnk". The second icon of
@@ -99,17 +130,24 @@ pub enum IconChange {
     Rename { icon: Icon, name: String },
 }
 
-/// What the icons need after the tasks changed, given every task's id and name.
-pub fn icon_changes(icons: &[Icon], tasks: &[(i64, String)]) -> Vec<IconChange> {
+/// What the icons need after the tasks changed. A task with the icon's id but made at
+/// another time is a new task, and the icon's task is gone.
+pub fn icon_changes(icons: &[Icon], tasks: &[TaskRow]) -> Vec<IconChange> {
     icons
         .iter()
-        .filter_map(|icon| match tasks.iter().find(|(id, _)| *id == icon.task_id) {
-            None => Some(IconChange::Remove(icon.clone())),
-            Some((_, name)) if name.trim() != icon.name => Some(IconChange::Rename {
-                icon: icon.clone(),
-                name: name.trim().to_string(),
-            }),
-            Some(_) => None,
+        .filter_map(|icon| {
+            let mine = IconTask {
+                task_id: icon.task_id,
+                made: icon.made,
+            };
+            match tasks.iter().find(|task| mine.is(task)) {
+                None => Some(IconChange::Remove(icon.clone())),
+                Some(task) if task.name.trim() != icon.name => Some(IconChange::Rename {
+                    icon: icon.clone(),
+                    name: task.name.trim().to_string(),
+                }),
+                Some(_) => None,
+            }
         })
         .collect()
 }
@@ -119,35 +157,67 @@ mod tests {
     use super::*;
     use crate::testing::*;
 
-    fn icon(task_id: i64, place: Place, name: &str) -> Icon {
+    fn icon(task: &TaskRow, place: Place, name: &str) -> Icon {
         Icon {
-            task_id,
+            task_id: task.id,
+            made: task.created_at.as_second(),
             place,
             path: format!("C:\\Users\\me\\Desktop\\{name}.lnk"),
             name: name.into(),
         }
     }
 
+    fn task(id: i64, name: &str, made: i64) -> TaskRow {
+        let at = handyman_store::Timestamp::from_second(made).unwrap();
+        TaskRow {
+            id,
+            name: name.into(),
+            enabled: true,
+            recipe: "{}".into(),
+            created_at: at,
+            updated_at: at,
+            preview_approved_at: None,
+            last_checked_at: None,
+        }
+    }
+
     #[test]
     fn the_task_comes_from_the_arguments() {
-        assert_eq!(task_to_run(&["--run-task", "12"]), Some(12));
-        assert_eq!(
-            task_to_run(&["C:\\handyman.exe".to_string(), "--run-task".into(), "3".into()]),
-            Some(3)
-        );
+        let seven = IconTask {
+            task_id: 7,
+            made: 1_765_000_000,
+        };
+        let arguments = run_arguments(seven);
+        assert_eq!(arguments, "--run-task 7 1765000000");
+        let split: Vec<&str> = arguments.split(' ').collect();
+        assert_eq!(task_to_run(&split), Some(seven));
+        let with_program = ["C:\\handyman.exe", "--run-task", "7", "1765000000"];
+        assert_eq!(task_to_run(&with_program), Some(seven));
+
         assert_eq!(task_to_run(&["--autostart"]), None);
         assert_eq!(task_to_run(&["--run-task"]), None);
-        assert_eq!(task_to_run(&["--run-task", "twelve"]), None);
-        assert_eq!(task_to_run(&["--run-task", "0"]), None);
-        assert_eq!(task_to_run(&["--run-task", "-4"]), None);
         assert_eq!(
-            task_to_run(&[run_arguments(7)]),
+            task_to_run(&["--run-task", "7"]),
             None,
-            "one argument with a space isn't two"
+            "an icon always says when its task was made"
         );
-        let arguments = run_arguments(7);
-        let split: Vec<&str> = arguments.split(' ').collect();
-        assert_eq!(task_to_run(&split), Some(7));
+        assert_eq!(task_to_run(&["--run-task", "twelve", "1"]), None);
+        assert_eq!(task_to_run(&["--run-task", "0", "1"]), None);
+        assert_eq!(task_to_run(&["--run-task", "-4", "1"]), None);
+        assert_eq!(
+            task_to_run(&[arguments.as_str()]),
+            None,
+            "one argument with spaces isn't three"
+        );
+    }
+
+    #[test]
+    fn a_new_task_with_an_old_id_isnt_the_icons_task() {
+        let old = task(7, "Clear Temp folder", 1_765_000_000);
+        let new = task(7, "Shut down", 1_765_000_900);
+        let icon = IconTask::of(&old);
+        assert!(icon.is(&old));
+        assert!(!icon.is(&new));
     }
 
     #[test]
@@ -164,15 +234,22 @@ mod tests {
 
     #[test]
     fn deleted_tasks_lose_their_icons_and_renamed_ones_follow() {
+        let temp = task(1, "Clear Temp folder", 100);
+        let shut_down = task(2, "Shut down", 200);
+        let tidy = task(3, "Tidy Downloads", 300);
+        let replaced = task(4, "Old task", 400);
         let icons = vec![
-            icon(1, Place::Desktop, "Clear Temp folder"),
-            icon(1, Place::StartMenu, "Clear Temp folder"),
-            icon(2, Place::Desktop, "Shut down"),
-            icon(3, Place::Desktop, "Tidy Downloads"),
+            icon(&temp, Place::Desktop, "Clear Temp folder"),
+            icon(&temp, Place::StartMenu, "Clear Temp folder"),
+            icon(&shut_down, Place::Desktop, "Shut down"),
+            icon(&tidy, Place::Desktop, "Tidy Downloads"),
+            icon(&replaced, Place::Desktop, "Old task"),
         ];
         let tasks = vec![
-            (1, "Clear Temp folder".to_string()),
-            (3, "Tidy my Downloads ".to_string()),
+            temp.clone(),
+            task(3, "Tidy my Downloads ", 300),
+            // A new task was given the deleted task's id.
+            task(4, "Old task", 450),
         ];
         assert_eq!(
             icon_changes(&icons, &tasks),
@@ -182,6 +259,7 @@ mod tests {
                     icon: icons[3].clone(),
                     name: "Tidy my Downloads".into(),
                 },
+                IconChange::Remove(icons[4].clone()),
             ]
         );
     }
@@ -191,7 +269,8 @@ mod tests {
         let (store, _registry, _dir) = setup();
         let store = store.into_inner().unwrap();
         assert!(icons(&store).unwrap().is_empty());
-        let list = vec![icon(1, Place::Desktop, "A"), icon(1, Place::StartMenu, "A")];
+        let a = task(1, "A", 100);
+        let list = vec![icon(&a, Place::Desktop, "A"), icon(&a, Place::StartMenu, "A")];
         set_icons(&store, &list).unwrap();
         assert_eq!(icons(&store).unwrap(), list);
         set_icons(&store, &[]).unwrap();

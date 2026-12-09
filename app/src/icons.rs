@@ -9,9 +9,10 @@
 use std::path::{Path, PathBuf};
 
 use handyman_engine::{
-    Icon, IconChange, Place, RunRequest, START_MENU_FOLDER, StartedBy, icon_changes, icon_file_name, icons, lock,
-    run_arguments, set_icons, taskbar_id,
+    Icon, IconChange, IconTask, Place, RunRequest, START_MENU_FOLDER, StartedBy, icon_changes, icon_file_name, icons,
+    lock, run_arguments, set_icons, taskbar_id,
 };
+use handyman_store::TaskRow;
 use handyman_win::{KnownFolder, Link, known_folder, make_link};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -53,32 +54,43 @@ fn present(app: &AppHandle) -> Result<Vec<Icon>, String> {
     Ok(list)
 }
 
-fn view(list: &[Icon], task_id: i64) -> IconsView {
-    let has = |place| list.iter().any(|icon| icon.task_id == task_id && icon.place == place);
+fn is_for(icon: &Icon, task: IconTask) -> bool {
+    icon.task_id == task.task_id && icon.made == task.made
+}
+
+fn view(list: &[Icon], task: IconTask) -> IconsView {
+    let has = |place| list.iter().any(|icon| is_for(icon, task) && icon.place == place);
     IconsView {
         desktop: has(Place::Desktop),
         start_menu: has(Place::StartMenu),
     }
 }
 
+fn task_row(app: &AppHandle, task_id: i64) -> Result<TaskRow, String> {
+    let state = app.state::<AppState>();
+    let store = lock(&state.store);
+    store
+        .task(task_id)
+        .map_err(text)?
+        .ok_or_else(|| "That task was deleted.".into())
+}
+
 /// Where a task's icons are.
 #[tauri::command]
 pub fn task_icons(app: AppHandle, task_id: i64) -> Result<IconsView, String> {
-    Ok(view(&present(&app)?, task_id))
+    let task = IconTask::of(&task_row(&app, task_id)?);
+    Ok(view(&present(&app)?, task))
 }
 
 /// Puts an icon for a task on the desktop or in the Start menu, or takes it away.
 #[tauri::command]
 pub fn task_icon_set(app: AppHandle, task_id: i64, place: Place, on: bool) -> Result<IconsView, String> {
+    let row = task_row(&app, task_id)?;
+    let task = IconTask::of(&row);
     let mut list = present(&app)?;
-    let mine = |icon: &Icon| icon.task_id == task_id && icon.place == place;
+    let mine = |icon: &Icon| is_for(icon, task) && icon.place == place;
     if on && !list.iter().any(mine) {
-        let name = {
-            let state = app.state::<AppState>();
-            let store = lock(&state.store);
-            store.task(task_id).map_err(text)?.ok_or("That task was deleted.")?.name
-        };
-        list.push(make(&app, task_id, place, &name)?);
+        list.push(make(&app, task, place, &row.name, None)?);
     } else if !on {
         for icon in list.iter().filter(|icon| mine(icon)) {
             remove(icon)?;
@@ -89,21 +101,23 @@ pub fn task_icon_set(app: AppHandle, task_id: i64, place: Place, on: bool) -> Re
         let state = app.state::<AppState>();
         set_icons(&lock(&state.store), &list).map_err(text)?;
     }
-    Ok(view(&list, task_id))
+    Ok(view(&list, task))
 }
 
 /// Makes a task's icon in a place, named after the task. A file of that name that
-/// isn't Handyman's is left be: the icon gets a number instead.
-fn make(app: &AppHandle, task_id: i64, place: Place, name: &str) -> Result<Icon, String> {
+/// isn't Handyman's is left be: the icon gets a number instead. `reuse` is the icon's
+/// own file when it is made again, which it may take the place of.
+fn make(app: &AppHandle, task: IconTask, place: Place, name: &str, reuse: Option<&Path>) -> Result<Icon, String> {
     let folder = folder(place).ok_or("Windows didn't say where that folder is.")?;
     std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't make {}: {error}", folder.display()))?;
     let path = (1..)
         .map(|nth| folder.join(icon_file_name(name, nth)))
-        .find(|path| !path.exists())
+        .find(|path| !path.exists() || reuse == Some(path.as_path()))
         .expect("some number is free");
     let target = std::env::current_exe().map_err(text)?;
-    let arguments = run_arguments(task_id);
+    let arguments = run_arguments(task);
     let description = format!("Runs \"{name}\" in Handyman");
+    let task_id = task.task_id;
     let app_id = taskbar_id(&app.config().identifier, task_id);
     make_link(
         &path,
@@ -118,6 +132,7 @@ fn make(app: &AppHandle, task_id: i64, place: Place, name: &str) -> Result<Icon,
     log::info!("Made a shortcut for task {task_id} at {}", path.display());
     Ok(Icon {
         task_id,
+        made: task.made,
         place,
         path: path.to_string_lossy().into_owned(),
         name: name.to_owned(),
@@ -151,10 +166,10 @@ pub fn sync(app: &AppHandle) {
     if list.is_empty() {
         return;
     }
-    let tasks: Vec<(i64, String)> = {
+    let tasks = {
         let state = app.state::<AppState>();
         let Ok(tasks) = lock(&state.store).tasks() else { return };
-        tasks.into_iter().map(|task| (task.id, task.name)).collect()
+        tasks
     };
     let changes = icon_changes(&list, &tasks);
     if changes.is_empty() {
@@ -163,15 +178,23 @@ pub fn sync(app: &AppHandle) {
     for change in changes {
         let (old, new) = match change {
             IconChange::Remove(icon) => (icon, None),
-            IconChange::Rename { icon, name } => match make(app, icon.task_id, icon.place, &name) {
-                Ok(new) => (icon, Some(new)),
-                Err(why) => {
-                    log::warn!("Couldn't rename the shortcut at {}: {why}", icon.path);
-                    continue;
+            IconChange::Rename { icon, name } => {
+                let task = IconTask {
+                    task_id: icon.task_id,
+                    made: icon.made,
+                };
+                match make(app, task, icon.place, &name, Some(Path::new(&icon.path))) {
+                    Ok(new) => (icon, Some(new)),
+                    Err(why) => {
+                        log::warn!("Couldn't rename the shortcut at {}: {why}", icon.path);
+                        continue;
+                    }
                 }
-            },
+            }
         };
-        if let Err(why) = remove(&old) {
+        // Made again under the same name, the file is already the new icon.
+        let replaced = new.as_ref().is_some_and(|new| new.path == old.path);
+        if !replaced && let Err(why) = remove(&old) {
             log::warn!("{why}");
         }
         list.retain(|icon| icon != &old);
@@ -185,9 +208,12 @@ pub fn sync(app: &AppHandle) {
 
 /// Runs the task an icon was clicked for, in the background like its keyboard shortcut.
 /// If the task was deleted, a notification says so.
-pub fn run(app: &AppHandle, task_id: i64) {
+pub fn run(app: &AppHandle, task: IconTask) {
     let state = app.state::<AppState>();
-    let exists = lock(&state.store).task(task_id).is_ok_and(|task| task.is_some());
+    let task_id = task.task_id;
+    let exists = lock(&state.store)
+        .task(task_id)
+        .is_ok_and(|row| row.is_some_and(|row| task.is(&row)));
     if !exists {
         log::info!("A shortcut asked for task {task_id}, which is gone");
         let _ = app

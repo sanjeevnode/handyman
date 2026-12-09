@@ -29,8 +29,8 @@ pub use conditions::{Machine, unmet_condition};
 pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
 pub use icons::{
-    ICONS, Icon, IconChange, Place, RUN_TASK, START_MENU_FOLDER, icon_changes, icon_file_name, icons, run_arguments,
-    set_icons, task_to_run, taskbar_id,
+    ICONS, Icon, IconChange, IconTask, Place, RUN_TASK, START_MENU_FOLDER, icon_changes, icon_file_name, icons,
+    run_arguments, set_icons, task_to_run, taskbar_id,
 };
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use prefs::{
