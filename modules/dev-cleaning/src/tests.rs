@@ -19,8 +19,9 @@ impl Setup {
         }
     }
 
+    /// The test folder as the module writes paths: full, without Windows' `\\?\` form.
     fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).unwrap()
+        handyman_safety::real_path(self.dir.path()).unwrap()
     }
 
     fn path(&self, relative: &str) -> PathBuf {
