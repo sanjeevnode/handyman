@@ -1,0 +1,169 @@
+name: Test, build and release
+
+# Three stages, each waiting for the one before:
+#
+# 1. Test     the UI build, formatting, lint and tests on Linux, and lint and tests on
+#             Windows, side by side.
+# 2. Build    the Windows installer. On main it first gives the build its new version
+#             (see scripts/next-version.sh): one patch past the last release, or the
+#             version in app/tauri.conf.json if that is higher.
+# 3. Release  only on main: tags the commit v<version> and publishes the installer and
+#             its SHA-256 as a GitHub release.
+#
+# Branches and pull requests run Test and Build; their installer is kept as the
+# handyman-setup download of the run.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  # A newer push to a branch replaces its run. On main every run finishes, one at a
+  # time, so two releases never get the same version.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 1. Test ---------------------------------------------------------------------------
+
+  test-linux:
+    name: 'Test: UI and core crates (Linux)'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Type-check and build the UI
+        run: npm run ui:build
+      - name: Rust formatting
+        run: cargo fmt --all --check
+      - name: Lint (everything except the Tauri app)
+        run: cargo clippy --workspace --exclude handyman --all-targets -- -D warnings
+      - name: Tests (everything except the Tauri app)
+        run: cargo test --workspace --exclude handyman
+
+  test-windows:
+    name: 'Test: lint and tests (Windows)'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      # The app embeds the built UI, so it must exist before the app compiles.
+      - run: npm run ui:build
+      - name: Lint everything, Windows code included
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests, with the real Recycle Bin, junctions and files in use
+        run: cargo test --workspace
+
+  # 2. Build --------------------------------------------------------------------------
+
+  build:
+    name: 'Build: Windows installer'
+    needs: [test-linux, test-windows]
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # All history and tags, to find the last release.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Set the version
+        id: version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            version=$(bash scripts/next-version.sh)
+            node scripts/set-version.mjs "$version"
+          else
+            version=$(node -p "require('./app/tauri.conf.json').version")
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Handyman $version"
+      - name: Build the installer
+        run: npm run build -- --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handyman-setup
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  # 3. Release ------------------------------------------------------------------------
+
+  release:
+    name: 'Release: publish on GitHub'
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: handyman-setup
+          path: built
+      - name: Name the installer and its checksum
+        run: |
+          installers=(built/*.exe)
+          if [ "${#installers[@]}" -ne 1 ]; then
+            echo "::error::Expected one installer from the build, found ${#installers[@]}."
+            exit 1
+          fi
+          mkdir out
+          cp "${installers[0]}" "out/Handyman-$VERSION-setup.exe"
+          cd out
+          sha256sum "Handyman-$VERSION-setup.exe" > "Handyman-$VERSION-setup.exe.sha256"
+          cat "Handyman-$VERSION-setup.exe.sha256"
+      - name: Publish v${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            # A re-run of the same release: replace its files.
+            gh release upload "$tag" out/* --clobber
+            exit 0
+          fi
+          cat > notes.md <<EOF
+          ## Install
+
+          Download **Handyman-$VERSION-setup.exe** below and run it. It installs for your user only, so it doesn't ask for admin rights.
+
+          The installer isn't signed yet, so Windows SmartScreen may say it doesn't recognise it. Choose **More info**, then **Run anyway**. To check the download, compare its SHA-256 with the \`.sha256\` file.
+
+          Built from commit ${GITHUB_SHA::7}. See the README for what works in this build.
+          EOF
+          gh release create "$tag" out/* --target "$GITHUB_SHA" --title "Handyman $VERSION" \
+            --notes-file notes.md --generate-notes --latest

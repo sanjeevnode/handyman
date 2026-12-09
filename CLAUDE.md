@@ -26,3 +26,5 @@ Handyman is a Windows tray app for PC chores. Plans and the design system are in
 ## Before pushing
 
 Run the four checks in the README: UI build, `cargo fmt --check`, clippy with `-D warnings`, and `cargo test --workspace`. CI runs the same, plus a Windows installer build.
+
+**Versions are automatic.** Every push to `main` is released as the next patch version (see the README's CI section). Don't bump the version for a normal change; set a new base version in `Cargo.toml`, `app/tauri.conf.json` and `ui/package.json` only to start a new minor or major version.

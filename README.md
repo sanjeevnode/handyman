@@ -31,8 +31,8 @@ A small Windows app that keeps your PC tidy: it cleans junk files, clears old pr
 
 ## Try a test build
 
-- **The newest build from `main`:** [Handyman-main-setup.exe](https://github.com/sanjeevnode/handyman/releases/download/main-build/Handyman-main-setup.exe). It is rebuilt on every push to `main`.
-- **A numbered version:** see [Releases](https://github.com/sanjeevnode/handyman/releases).
+- **The newest version:** [latest release](https://github.com/sanjeevnode/handyman/releases/latest). Every push to `main` makes a new one, so this is always what `main` holds.
+- **An older version:** see [Releases](https://github.com/sanjeevnode/handyman/releases).
 - **Any branch:** open its run under **Actions** and download **handyman-setup**.
 
 The installer is unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
@@ -80,9 +80,18 @@ You can also work on the screens in a normal browser with `npm run ui:dev` (http
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`) runs on every branch and pull request: the UI build, formatting, clippy and tests on Linux, then clippy, tests and the installer on Windows. Each run keeps the installer as **handyman-setup**.
-- **Build and release** (`.github/workflows/build-and-release.yml`) runs on every push to `main`. It runs all of CI, then publishes the installer as the **Latest build from main** pre-release, replacing the one before.
-- **A new version** is released by the same workflow the first time it reaches `main`. Change the version in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`, and merge that to `main`. It then publishes `Handyman-<version>-setup.exe` with its SHA-256 as release `v<version>`. Versions before 1.0 are marked as pre-releases. Pushing a tag such as `v0.3.0` does the same, if it matches the version.
+One workflow, **Test, build and release** (`.github/workflows/pipeline.yml`), runs in three stages. Each stage starts only when the one before has passed.
+
+1. **Test:** on Linux, the UI build, formatting, clippy and tests; on Windows, clippy and the tests that use the real Recycle Bin, junctions and files in use. The two run side by side.
+2. **Build:** the Windows installer. Every run keeps it as the **handyman-setup** download.
+3. **Release** (only on `main`): tags the commit `v<version>` and publishes `Handyman-<version>-setup.exe` and its SHA-256 as the latest release.
+
+Branches and pull requests run Test and Build. Every push to `main` runs all three and gets a new version, so nothing is bumped by hand:
+
+- The next version is one patch past the last `v` tag: after `v0.2.1` comes `0.2.2`.
+- To start a new minor or major version, set it in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`, for example `0.3.0`, and merge to `main`. That push releases `0.3.0`, and the next one `0.3.1`.
+- CI writes the version into those files only for the build. It never commits it, so the files keep the base version. `scripts/next-version.sh` works out the version and `scripts/set-version.mjs` writes it.
+- Runs on `main` go one at a time, so two releases never get the same version. A newer push to any other branch cancels its older run.
 
 ## How the code is laid out
 
