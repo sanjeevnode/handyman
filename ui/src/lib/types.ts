@@ -68,7 +68,12 @@ export type ActivityRow = {
   path: string | null;
   detail: string | null;
   bytes: number | null;
+  /** For a move or a Recycle Bin delete: until when it can be undone, and when it was. */
+  undo?: { expiresAt: string; undoneAt: string | null };
 };
+
+/** How an undo went. `sentence` is one line to show. */
+export type UndoAnswer = { putBack: number; problems: string[]; sentence: string };
 
 export type TaskView = {
   id: number;
@@ -126,4 +131,6 @@ export type TaskPlan = {
 export type RunResult =
   | { result: 'recorded'; run: RunRow }
   | { result: 'needsPreview'; plan: TaskPlan; run: RunRow | null }
-  | { result: 'needsConfirm'; plan: TaskPlan };
+  | { result: 'needsConfirm'; plan: TaskPlan }
+  /** A new file started it and there was nothing to do yet. Never the answer to a button. */
+  | { result: 'quiet' };

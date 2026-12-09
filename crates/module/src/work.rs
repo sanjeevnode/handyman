@@ -127,6 +127,16 @@ impl StepPlan {
     pub fn total_bytes(&self) -> u64 {
         self.items.iter().map(|item| item.bytes).sum()
     }
+
+    /// What it would delete, for good or to the Recycle Bin. Moves keep files, so they
+    /// don't count.
+    pub fn removed_bytes(&self) -> u64 {
+        self.items
+            .iter()
+            .filter(|item| matches!(item.change, Change::DeleteForever | Change::ToRecycleBin))
+            .map(|item| item.bytes)
+            .sum()
+    }
 }
 
 /// How one item went.
@@ -134,6 +144,9 @@ impl StepPlan {
 pub enum ItemOutcome {
     /// Changed as planned. `freed` is the disk space it gave back.
     Done { freed: u64 },
+    /// Moved, and where it ended up. That can differ from the plan's `to` when a file of
+    /// the same name arrived there since, and a number was added to the name.
+    Moved { to: std::path::PathBuf },
     /// Left as it was, and why: it changed since the plan, or is in use now. An item can
     /// be reported twice when part of it went and part stayed: `Done` with what was
     /// freed, then `Skipped` with why the rest stayed.

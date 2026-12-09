@@ -70,6 +70,11 @@ impl TaskPlan {
         self.steps.iter().map(|step| step.plan.total_bytes()).sum()
     }
 
+    /// What it would delete, for good or to the Recycle Bin. Moves don't count.
+    pub fn removed_bytes(&self) -> u64 {
+        self.steps.iter().map(|step| step.plan.removed_bytes()).sum()
+    }
+
     /// It deletes or moves something, so the user sees it first.
     pub fn needs_preview(&self) -> bool {
         self.steps

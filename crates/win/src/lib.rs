@@ -61,6 +61,33 @@ pub fn who_is_using(path: &Path) -> Vec<String> {
     }
 }
 
+/// Moves a file to `to`, which must not exist yet: if something is already there, this
+/// fails with `AlreadyExists` rather than replacing it. Across drives the file is copied,
+/// then the original deleted. The folder `to` goes into must exist.
+pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return imp::move_no_replace(from, to);
+    #[cfg(not(windows))]
+    {
+        // A hard link can't replace anything. It needs the same drive; across drives the
+        // copy goes to a file that must be new.
+        match std::fs::hard_link(from, to) {
+            Ok(()) => std::fs::remove_file(from),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+            Err(_) => {
+                let mut source = std::fs::File::open(from)?;
+                let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+                if let Err(error) = std::io::copy(&mut source, &mut target) {
+                    drop(target);
+                    let _ = std::fs::remove_file(to);
+                    return Err(error);
+                }
+                std::fs::remove_file(from)
+            }
+        }
+    }
+}
+
 /// While this is alive, the current thread runs in Windows' background mode: low CPU,
 /// disk and memory priority, so the PC stays quick while a task scans or deletes.
 /// Dropping it ends background mode. Does nothing on other systems.
@@ -202,6 +229,20 @@ mod imp {
         Some(Duration::from_millis(u64::from(now.wrapping_sub(info.dwTime))))
     }
 
+    pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+        use windows::Win32::Storage::FileSystem::{MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        // Without MOVEFILE_REPLACE_EXISTING, Windows refuses to replace a file that's there.
+        // SAFETY: both paths are valid, NUL-terminated wide strings for the whole call.
+        unsafe {
+            MoveFileExW(
+                &HSTRING::from(from),
+                &HSTRING::from(to),
+                MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|error| std::io::Error::from_raw_os_error(error.code().0 & 0xFFFF))
+    }
+
     pub fn free_bytes(root: &str) -> Option<u64> {
         let mut free = 0u64;
         // SAFETY: the path is a valid, NUL-terminated wide string for the whole call, and
@@ -326,6 +367,22 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let error = move_no_replace(&a, &b).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
+
+        let c = dir.path().join("c.txt");
+        move_no_replace(&a, &c).unwrap();
+        assert!(!a.exists());
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "a");
+    }
 
     #[test]
     fn known_folders_are_found() {

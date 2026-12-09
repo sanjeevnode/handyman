@@ -1,5 +1,7 @@
 //! Runs and the activity log: every time a task ran, how it ended, and what it changed.
 
+use std::path::PathBuf;
+
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +102,41 @@ pub struct ActivityRow {
     pub at: Timestamp,
     #[serde(flatten)]
     pub entry: ActivityEntry,
+    /// For a move or a Recycle Bin delete: until when it can be undone, and when it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<UndoState>,
 }
+
+/// Whether a line of the activity log can still be undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoState {
+    pub expires_at: Timestamp,
+    pub undone_at: Option<Timestamp>,
+}
+
+impl UndoState {
+    /// It can be undone now.
+    pub fn ready(&self, now: Timestamp) -> bool {
+        self.undone_at.is_none() && now < self.expires_at
+    }
+}
+
+/// How long a move or a Recycle Bin delete can be undone from the activity log. The same
+/// as Empty Recycle Bin's default, so what can be undone is still there.
+pub const UNDO_DAYS: i64 = 30;
+
+/// The activity kinds that can be undone, and how.
+fn undo_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "moved" => Some("move"),
+        "recycled" => Some("restore"),
+        _ => None,
+    }
+}
+
+const ACTIVITY_COLUMNS: &str = "a.id, a.run_id, a.at, a.kind, a.path, a.detail, a.bytes, u.expires_at, u.undone_at";
+const ACTIVITY_FROM: &str = "activity a LEFT JOIN undo u ON u.activity_id = a.id";
 
 const RUN_COLUMNS: &str =
     "id, task_id, task_name, started_by, started_at, finished_at, outcome, freed_bytes, summary, changed_bytes";
@@ -132,6 +168,13 @@ fn read_activity(row: &Row<'_>) -> rusqlite::Result<ActivityRow> {
             path: row.get(4)?,
             detail: row.get(5)?,
             bytes: bytes.map(from_db),
+        },
+        undo: match row.get::<_, Option<String>>(7)? {
+            Some(expires_at) => Some(UndoState {
+                expires_at: read_time(7, &expires_at)?,
+                undone_at: read_optional_time(8, row.get(8)?)?,
+            }),
+            None => None,
         },
     })
 }
@@ -198,6 +241,13 @@ impl Store {
             let mut insert = tx.prepare_cached(
                 "INSERT INTO activity (run_id, at, kind, path, detail, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
+            let mut undo = tx.prepare_cached(
+                "INSERT INTO undo (activity_id, kind, from_path, to_path, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let expires_at = stamp(
+                at.checked_add(jiff::SignedDuration::from_hours(UNDO_DAYS * 24))
+                    .unwrap_or(at),
+            );
             let at = stamp(at);
             for entry in entries {
                 insert.execute(params![
@@ -208,6 +258,10 @@ impl Store {
                     entry.detail,
                     entry.bytes.map(to_db)
                 ])?;
+                if let (Some(kind), Some(path)) = (undo_kind(&entry.kind), &entry.path) {
+                    let to = if kind == "move" { entry.detail.as_deref() } else { None };
+                    undo.execute(params![tx.last_insert_rowid(), kind, path, to, expires_at])?;
+                }
             }
         }
         tx.commit()?;
@@ -251,13 +305,47 @@ impl Store {
 
     /// A run's activity log, in the order it happened.
     pub fn activity(&self, run_id: i64) -> Result<Vec<ActivityRow>> {
-        let mut query = self
-            .conn
-            .prepare("SELECT id, run_id, at, kind, path, detail, bytes FROM activity WHERE run_id = ?1 ORDER BY id")?;
+        let mut query = self.conn.prepare(&format!(
+            "SELECT {ACTIVITY_COLUMNS} FROM {ACTIVITY_FROM} WHERE a.run_id = ?1 ORDER BY a.id"
+        ))?;
         let rows = query
             .query_map(params![run_id], read_activity)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+
+    /// One line of the activity log, if it exists.
+    pub fn activity_row(&self, id: i64) -> Result<Option<ActivityRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ACTIVITY_COLUMNS} FROM {ACTIVITY_FROM} WHERE a.id = ?1"),
+                params![id],
+                read_activity,
+            )
+            .optional()?)
+    }
+
+    /// The places the user put things back with Undo. Tasks leave them alone after that:
+    /// the user has said where those things belong.
+    pub fn put_back_paths(&self) -> Result<Vec<PathBuf>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT DISTINCT from_path FROM undo WHERE undone_at IS NOT NULL ORDER BY from_path")?;
+        let paths = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|path| path.map(PathBuf::from))
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(paths)
+    }
+
+    /// Records that a line of the activity log was undone.
+    pub fn mark_undone(&self, activity_id: i64, at: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "UPDATE undo SET undone_at = ?2 WHERE activity_id = ?1 AND undone_at IS NULL",
+            params![activity_id, stamp(at)],
+        )?;
+        Ok(())
     }
 
     /// Space freed by runs that started at or after `since`.
@@ -337,6 +425,46 @@ mod tests {
         let log = store.activity(run).unwrap();
         assert_eq!(log.len(), 2);
         assert_eq!(log[0].entry, deleted("C:\\a.tmp", 100));
+    }
+
+    #[test]
+    fn moves_and_recycle_bin_deletes_can_be_undone_for_30_days() {
+        let store = Store::open_in_memory().unwrap();
+        let run = store
+            .start_run(None, "Organise", "newFile", at("2026-12-09T10:00:00Z"))
+            .unwrap();
+        let moved = ActivityEntry {
+            kind: "moved".into(),
+            path: Some("C:\\Downloads\\a.pdf".into()),
+            detail: Some("C:\\Downloads\\Documents\\a.pdf".into()),
+            bytes: Some(10),
+        };
+        let recycled = ActivityEntry {
+            kind: "recycled".into(),
+            ..deleted("C:\\shot.png", 5)
+        };
+        store
+            .add_activity(
+                run,
+                at("2026-12-09T10:00:01Z"),
+                &[moved, recycled, deleted("C:\\a.tmp", 1)],
+            )
+            .unwrap();
+
+        let log = store.activity(run).unwrap();
+        let undo = log[0].undo.unwrap();
+        assert_eq!(undo.expires_at, at("2027-01-08T10:00:01Z"));
+        assert!(undo.ready(at("2026-12-20T00:00:00Z")));
+        assert!(!undo.ready(at("2027-01-09T00:00:00Z")));
+        assert!(log[1].undo.is_some());
+        assert_eq!(log[2].undo, None, "a permanent delete can't be undone");
+
+        assert!(store.put_back_paths().unwrap().is_empty());
+        store.mark_undone(log[0].id, at("2026-12-10T08:00:00Z")).unwrap();
+        assert_eq!(store.put_back_paths().unwrap().len(), 1);
+        let row = store.activity_row(log[0].id).unwrap().unwrap();
+        assert_eq!(row.undo.unwrap().undone_at, Some(at("2026-12-10T08:00:00Z")));
+        assert!(!row.undo.unwrap().ready(at("2026-12-11T00:00:00Z")));
     }
 
     #[test]

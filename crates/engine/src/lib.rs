@@ -12,6 +12,7 @@ mod due;
 mod plan;
 mod run;
 mod saved;
+mod undo;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -26,9 +27,11 @@ pub use handyman_module::StopFlag;
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use run::{RunRequest, RunResult, Runner};
 pub use saved::{
-    ShortcutTask, add_never_touch, finish_setup, make_ready_made_tasks, module_is_on, modules_on, never_touch_list,
-    never_touch_rules, remove_never_touch, save_task, set_module_on, set_task_enabled, setup_done, shortcut_tasks,
+    NewFileTask, ShortcutTask, add_never_touch, finish_setup, make_ready_made_tasks, module_is_on, modules_on,
+    never_touch_list, never_touch_rules, new_file_tasks, remove_never_touch, save_task, set_module_on,
+    set_task_enabled, setup_done, shortcut_tasks,
 };
+pub use undo::{Undone, undo_activity};
 
 /// What started a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

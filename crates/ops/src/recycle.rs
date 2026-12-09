@@ -1,6 +1,7 @@
 //! The Recycle Bin: sending the user's own files there, and emptying it.
 
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -33,6 +34,10 @@ pub trait RecycleBin: Send + Sync {
 
     /// Deletes one item from the Recycle Bin for good.
     fn purge(&self, item: &BinItem) -> Result<(), String>;
+
+    /// Puts one item back where it was. Fails, leaving it in the Recycle Bin, when
+    /// something else is at that place now.
+    fn restore(&self, item: &BinItem) -> Result<(), String>;
 }
 
 impl<T: RecycleBin + ?Sized> RecycleBin for std::sync::Arc<T> {
@@ -44,6 +49,9 @@ impl<T: RecycleBin + ?Sized> RecycleBin for std::sync::Arc<T> {
     }
     fn purge(&self, item: &BinItem) -> Result<(), String> {
         (**self).purge(item)
+    }
+    fn restore(&self, item: &BinItem) -> Result<(), String> {
+        (**self).restore(item)
     }
 }
 
@@ -85,14 +93,23 @@ impl RecycleBin for SystemRecycleBin {
         all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
     ))]
     fn purge(&self, item: &BinItem) -> Result<(), String> {
-        let trash_item = trash::TrashItem {
-            id: item.id.clone(),
-            name: item.original.file_name().unwrap_or_default().to_os_string(),
-            original_parent: item.original.parent().map(Path::to_path_buf).unwrap_or_default(),
-            time_deleted: item.deleted_at.as_second(),
-        };
-        trash::os_limited::purge_all([trash_item])
+        trash::os_limited::purge_all([trash_item(item)])
             .map_err(|err| format!("Couldn't delete it from the Recycle Bin: {err}."))
+    }
+
+    #[cfg(any(
+        windows,
+        all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    ))]
+    fn restore(&self, item: &BinItem) -> Result<(), String> {
+        if fs::symlink_metadata(&item.original).is_ok() {
+            return Err(taken(&item.original));
+        }
+        match trash::os_limited::restore_all([trash_item(item)]) {
+            Ok(()) => Ok(()),
+            Err(trash::Error::RestoreCollision { .. }) => Err(taken(&item.original)),
+            Err(err) => Err(format!("Couldn't put it back: {err}.")),
+        }
     }
 
     #[cfg(not(any(
@@ -110,6 +127,36 @@ impl RecycleBin for SystemRecycleBin {
     fn purge(&self, _item: &BinItem) -> Result<(), String> {
         Err("Handyman can't empty the Recycle Bin on this system.".into())
     }
+
+    #[cfg(not(any(
+        windows,
+        all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    )))]
+    fn restore(&self, _item: &BinItem) -> Result<(), String> {
+        Err("Handyman can't read the Recycle Bin on this system.".into())
+    }
+}
+
+/// The trash crate's form of an item.
+#[cfg(any(
+    windows,
+    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+))]
+fn trash_item(item: &BinItem) -> trash::TrashItem {
+    trash::TrashItem {
+        id: item.id.clone(),
+        name: item.original.file_name().unwrap_or_default().to_os_string(),
+        original_parent: item.original.parent().map(Path::to_path_buf).unwrap_or_default(),
+        time_deleted: item.deleted_at.as_second(),
+    }
+}
+
+/// Why something can't go back: its place is taken.
+fn taken(original: &Path) -> String {
+    format!(
+        "Something new is at {} now, so it stays in the Recycle Bin.",
+        original.display()
+    )
 }
 
 /// Where an item's content is. On Windows the id is the file inside the Recycle Bin
@@ -218,6 +265,23 @@ impl RecycleBin for FolderBin {
         delete_forever(Path::new(&item.id), None, &|| false);
         Ok(())
     }
+
+    fn restore(&self, item: &BinItem) -> Result<(), String> {
+        let mut items = self.lock();
+        let index = items
+            .iter()
+            .position(|held| held.id == item.id)
+            .ok_or("It's no longer in the Recycle Bin.")?;
+        if fs::symlink_metadata(&item.original).is_ok() {
+            return Err(taken(&item.original));
+        }
+        if let Some(folder) = item.original.parent() {
+            fs::create_dir_all(folder).map_err(|err| format!("Couldn't put it back: {err}."))?;
+        }
+        fs::rename(&item.id, &item.original).map_err(|err| format!("Couldn't put it back: {err}."))?;
+        items.remove(index);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +313,27 @@ mod tests {
             content_path(&id),
             PathBuf::from("/home/sam/.local/share/Trash/files/photo.png")
         );
+    }
+
+    #[test]
+    fn the_folder_bin_puts_things_back_unless_the_place_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_dir = dir.path().join("bin");
+        std::fs::create_dir(&bin_dir).unwrap();
+        let bin = FolderBin::new(&bin_dir);
+        let shot = dir.path().join("shot.png");
+        std::fs::write(&shot, "png").unwrap();
+        bin.send(&shot).unwrap();
+        let item = bin.items().remove(0);
+
+        std::fs::write(&shot, "a new one").unwrap();
+        assert!(bin.restore(&item).unwrap_err().starts_with("Something new is at"));
+        assert_eq!(bin.items().len(), 1);
+
+        std::fs::remove_file(&shot).unwrap();
+        bin.restore(&item).unwrap();
+        assert_eq!(std::fs::read_to_string(&shot).unwrap(), "png");
+        assert!(bin.items().is_empty());
     }
 
     #[test]

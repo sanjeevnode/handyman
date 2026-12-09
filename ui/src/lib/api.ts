@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 
 import * as browser from '@/lib/browser';
 import { inApp } from '@/lib/tauri';
-import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
+import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView, UndoAnswer } from '@/lib/types';
 
 export type DriveSpace = { drive: string; totalBytes: number; freeBytes: number };
 
@@ -27,6 +27,8 @@ export const api = {
   stop: (id: number) => call<boolean>('task_stop', { id }),
   runs: (before?: number, limit?: number) => call<RunRow[]>('runs_list', { before: before ?? null, limit: limit ?? null }),
   activity: (runId: number) => call<ActivityRow[]>('run_activity', { id: runId }),
+  /** Puts moved files back and brings things out of the Recycle Bin, by activity line. */
+  undo: (ids: number[]) => call<UndoAnswer>('activity_undo', { ids }),
   /** Space freed this month, and in each of the last eight weeks (Monday to Sunday), oldest first. */
   totals: () => call<{ freedThisMonth: number; freedByWeek: number[] }>('activity_totals'),
   /** Values worth offering for one setting of an action, such as the code folders on this PC. */

@@ -48,7 +48,7 @@ export function useRun(onChanged?: () => void) {
         if (!alive.current) return;
         if (result.result === 'needsPreview') go({ page: 'check', taskId: task.id });
         else if (result.result === 'needsConfirm') setAsking({ task, plan: result.plan });
-        else {
+        else if (result.result === 'recorded') {
           const { run } = result;
           const freed = run.freedBytes > 0 ? ` Freed ${size(run.freedBytes)}.` : '';
           setNotice({ taskId: task.id, text: `${sentence(run.summary ?? 'Done')}${freed}`, error: run.outcome === 'failed' });

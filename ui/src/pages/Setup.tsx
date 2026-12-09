@@ -17,7 +17,7 @@ import type { TaskView } from '@/lib/types';
  * Ready-made tasks the setup suggests: safe for everyone, or (project folders) only
  * touching things that are made again when needed, in projects left for two weeks.
  */
-const SUGGESTED = ['clear-temp', 'empty-recycle-bin', 'clean-project-folders'];
+const SUGGESTED = ['clear-temp', 'empty-recycle-bin', 'clean-project-folders', 'organise-downloads'];
 
 /**
  * The first-run setup: pick which ready-made tasks Handyman does, and whether it starts
@@ -71,7 +71,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         description="Pick the chores Handyman does for you. They run in the background, even with this window closed, and each one ends with a short notification. You can change any of them later in Tasks."
       />
 
-      <Group title="Ready-made tasks" description="Screenshots and Downloads go to the Recycle Bin, so you can get them back. Temp files and build folders are deleted for good: apps and build tools make them again when needed.">
+      <Group title="Ready-made tasks" description="Sorted files and anything sent to the Recycle Bin can be put back from Activity for 30 days. Temp files and build folders are deleted for good: apps and build tools make them again when needed.">
         {tasks === null && !problem && <p className="m-0 px-4 py-5 text-muted">Loading…</p>}
         {tasks?.map((task) => (
           <Row

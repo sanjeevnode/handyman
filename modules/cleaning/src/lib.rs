@@ -372,7 +372,11 @@ impl Cleaning {
                 };
                 counts.then(|| group.clone())
             };
-            plan_user_files(cx, &mut plan, root, group_of, cutoff)?;
+            plan_user_files(cx, &mut plan, root, &group_of, cutoff)?;
+            // Organising sorts screenshots into month folders, such as 2026-11.
+            for month in subfolders(root, is_month_folder) {
+                plan_user_files(cx, &mut plan, &month, &group_of, cutoff)?;
+            }
         }
         sort(&mut plan);
         Ok(plan)
@@ -396,7 +400,14 @@ impl Cleaning {
         };
         let mut plan = StepPlan::default();
         self.warn_if_cloud(&mut plan, &root);
-        plan_user_files(cx, &mut plan, &root, group_of, cutoff(cx.now, days))?;
+        let cutoff = cutoff(cx.now, days);
+        plan_user_files(cx, &mut plan, &root, &group_of, cutoff)?;
+        // Organising sorts installers and archives into folders of their own.
+        for sorted in subfolders(&root, |name| {
+            SORTED_DOWNLOADS.iter().any(|known| known.eq_ignore_ascii_case(name))
+        }) {
+            plan_user_files(cx, &mut plan, &sorted, &group_of, cutoff)?;
+        }
         sort(&mut plan);
         Ok(plan)
     }
@@ -468,13 +479,41 @@ impl Cleaning {
     }
 }
 
+/// The folders Organising sorts downloads into that can hold installers, archives, disk
+/// images and torrents.
+const SORTED_DOWNLOADS: &[&str] = &["Installers", "Archives"];
+
+/// The folders directly in `root` whose names `wanted` picks. Links are left out.
+fn subfolders(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| entry.file_name().to_str().is_some_and(&wanted))
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
+}
+
+/// A month folder Organising makes, such as `2026-11`.
+fn is_month_folder(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() == 7
+        && bytes[4] == b'-'
+        && bytes[..4].iter().chain(&bytes[5..]).all(u8::is_ascii_digit)
+        && matches!(name[5..].parse::<u8>(), Ok(1..=12))
+}
+
 /// The files directly in `root` that `group_of` picks and that haven't changed since
 /// `cutoff`, to go to the Recycle Bin. Subfolders are left alone.
 fn plan_user_files(
     cx: &WorkContext<'_>,
     plan: &mut StepPlan,
     root: &Path,
-    group_of: impl Fn(&str) -> Option<String>,
+    group_of: &dyn Fn(&str) -> Option<String>,
     cutoff: SystemTime,
 ) -> Result<(), String> {
     let entries = fs::read_dir(root).map_err(|err| format!("Couldn't read {}: {err}.", root.display()))?;

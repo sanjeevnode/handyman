@@ -8,7 +8,7 @@ pub fn all() -> Vec<Box<dyn Module>> {
     vec![
         Box::new(handyman_mod_cleaning::Cleaning::new()),
         Box::new(handyman_mod_dev_cleaning::DevCleaning::new()),
-        Box::new(handyman_mod_organising::Organising),
+        Box::new(handyman_mod_organising::Organising::new()),
         Box::new(handyman_mod_power::Power),
         Box::new(handyman_mod_shortcuts::Shortcuts),
         Box::new(handyman_mod_ssh::Ssh),

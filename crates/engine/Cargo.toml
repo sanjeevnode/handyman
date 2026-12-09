@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 handyman-module.workspace = true
+handyman-ops.workspace = true
 handyman-safety.workspace = true
 handyman-scheduler.workspace = true
 handyman-store.workspace = true

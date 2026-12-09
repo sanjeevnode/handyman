@@ -50,6 +50,25 @@ function scheduleText(s: Schedule): string {
   return first ? `First ${DAY_NAMES[first][0]} of the month at ${s.time}` : `On the 1st of each month at ${s.time}`;
 }
 
+/** Where a move goes, short: "Videos" when it stays under the same folder, else the full folder. */
+export function moveTarget(from: string | null, to: string): string {
+  const cut = (path: string): [string, string] => {
+    const at = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+    return at < 0 ? ['', path] : [path.slice(0, at + 1), path.slice(at + 1)];
+  };
+  const [source, fromName] = cut(from ?? '');
+  const [target, name] = cut(to);
+  const folder = target.replace(/[\\/]$/, '');
+  const inside = source && target.toLowerCase().startsWith(source.toLowerCase()) ? folder.slice(source.length) : folder;
+  return name && name !== fromName ? `${inside}, as ${name}` : inside;
+}
+
+/** The last part of a folder path, as Explorer names it: "Downloads" for C:\Users\you\Downloads. */
+export function folderName(path: string): string {
+  const parts = path.trim().split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
 /** What starts a task, in plain words: "Sundays at 21:00". */
 export function triggerText(trigger: Trigger): string {
   switch (trigger.type) {
@@ -60,7 +79,7 @@ export function triggerText(trigger: Trigger): string {
     case 'schedule':
       return scheduleText(trigger);
     case 'newFile':
-      return `When a new file arrives in ${trigger.folder}`;
+      return `When a new file arrives in ${folderName(trigger.folder)}`;
     case 'shortcut':
       return trigger.keys.trim() ? `With ${trigger.keys.trim()}` : 'With a keyboard shortcut';
   }

@@ -1,9 +1,10 @@
 //! Commands for tasks, runs and the activity log.
 
 use handyman_engine::{
-    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe,
-    save_task, set_task_enabled,
+    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, Undone, lock, modules_on, never_touch_rules,
+    plan_recipe, save_task, set_task_enabled, undo_activity,
 };
+use handyman_ops::SystemRecycleBin;
 use handyman_scheduler::next_after;
 use handyman_store::{ActivityRow, RunRow, Store, TaskRow, Timestamp};
 use handyman_tasks::{Recipe, Trigger};
@@ -12,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::AppState;
-use crate::shortcuts;
 
 type Answer<T> = Result<T, String>;
 
@@ -55,7 +55,16 @@ fn view(state: &AppState, store: &Store, task: TaskRow) -> Answer<TaskView> {
         }
         Err(error) => (None, Some(format!("This task can't be read: {error}."))),
     };
-    let problem = problem.or_else(|| task.enabled.then(|| state.shortcuts.problem(task.id)).flatten());
+    let problem = problem.or_else(|| {
+        task.enabled
+            .then(|| {
+                state
+                    .shortcuts
+                    .problem(task.id)
+                    .or_else(|| state.watch.problem(task.id))
+            })
+            .flatten()
+    });
     let now = Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC));
     let next_run = recipe
         .iter()
@@ -106,7 +115,7 @@ pub fn task_get(state: State<'_, AppState>, id: i64) -> Answer<TaskView> {
 pub fn task_save(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, recipe: Recipe) -> Answer<TaskView> {
     let task = save_task(&lock(&state.store), &state.modules, id, &recipe, Timestamp::now()).map_err(text)?;
     state.worker.previews().remove(&task.id);
-    shortcuts::sync(&app);
+    crate::tasks_changed(&app);
     view(&state, &lock(&state.store), task)
 }
 
@@ -118,7 +127,7 @@ pub fn task_delete(app: AppHandle, state: State<'_, AppState>, id: i64) -> Answe
     }
     lock(&state.store).delete_task(id).map_err(text)?;
     state.worker.previews().remove(&id);
-    shortcuts::sync(&app);
+    crate::tasks_changed(&app);
     Ok(())
 }
 
@@ -126,7 +135,7 @@ pub fn task_delete(app: AppHandle, state: State<'_, AppState>, id: i64) -> Answe
 #[tauri::command]
 pub fn task_set_enabled(app: AppHandle, state: State<'_, AppState>, id: i64, enabled: bool) -> Answer<TaskView> {
     let task = set_task_enabled(&lock(&state.store), id, enabled, Timestamp::now()).map_err(text)?;
-    shortcuts::sync(&app);
+    crate::tasks_changed(&app);
     view(&state, &lock(&state.store), task)
 }
 
@@ -225,6 +234,31 @@ pub fn runs_list(state: State<'_, AppState>, before: Option<i64>, limit: Option<
 #[tauri::command]
 pub fn run_activity(state: State<'_, AppState>, id: i64) -> Answer<Vec<ActivityRow>> {
     lock(&state.store).activity(id).map_err(text)
+}
+
+/// How an undo went, with one line to show.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoAnswer {
+    #[serde(flatten)]
+    undone: Undone,
+    sentence: String,
+}
+
+/// Undoes lines of the activity log: moved files go back, and things sent to the Recycle
+/// Bin come back out. Lines that can't be undone say why.
+#[tauri::command]
+pub async fn activity_undo(app: AppHandle, ids: Vec<i64>) -> Answer<UndoAnswer> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let undone = undo_activity(&state.store, &SystemRecycleBin, &ids, Timestamp::now()).map_err(text)?;
+        Ok(UndoAnswer {
+            sentence: undone.sentence(),
+            undone,
+        })
+    })
+    .await
+    .map_err(text)?
 }
 
 #[derive(Serialize)]

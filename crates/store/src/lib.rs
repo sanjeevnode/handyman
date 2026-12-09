@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 mod runs;
 mod tasks;
 
-pub use runs::{ActivityEntry, ActivityRow, Outcome, RunRow, Sizes};
+pub use runs::{ActivityEntry, ActivityRow, Outcome, RunRow, Sizes, UNDO_DAYS, UndoState};
 pub use tasks::TaskRow;
 
 #[derive(Debug, thiserror::Error)]

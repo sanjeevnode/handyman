@@ -158,15 +158,20 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
             primary.type === 'schedule' ? (
               <ScheduleForm schedule={primary} onChange={(schedule) => update({ when: joinWhen({ type: 'schedule', ...schedule }, keys) })} />
             ) : primary.type === 'newFile' ? (
-              <label className="flex items-center gap-2">
-                <span className="text-soft">Folder</span>
-                <Input
-                  className="w-full max-w-[420px] font-mono text-code"
-                  placeholder="C:\Users\you\Downloads"
-                  value={primary.folder}
-                  onChange={(event) => update({ when: joinWhen({ type: 'newFile', folder: event.target.value }, keys) })}
-                />
-              </label>
+              <div className="flex flex-col gap-1.5">
+                <label className="flex items-center gap-2">
+                  <span className="text-soft">Folder</span>
+                  <Input
+                    className="w-full max-w-[420px] font-mono text-code"
+                    placeholder="C:\Users\you\Downloads"
+                    value={primary.folder}
+                    onChange={(event) => update({ when: joinWhen({ type: 'newFile', folder: event.target.value }, keys) })}
+                  />
+                </label>
+                <span className="text-caption text-muted">
+                  It runs about two minutes after new files arrive, once they are finished.
+                </span>
+              </div>
             ) : undefined
           }
         >

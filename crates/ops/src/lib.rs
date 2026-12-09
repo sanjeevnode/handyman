@@ -10,7 +10,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use handyman_safety::last_touched;
@@ -171,6 +171,54 @@ fn make_writable(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
     fs::set_permissions(path, permissions)
 }
 
+/// Where a file called like `to` can go without replacing anything: `to` itself when
+/// nothing is there, otherwise the first free `name (2).ext`, `name (3).ext` and so on.
+pub fn free_name(to: &Path) -> PathBuf {
+    if fs::symlink_metadata(to).is_err() {
+        return to.to_path_buf();
+    }
+    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = to
+        .extension()
+        .map(|ext| format!(".{}", ext.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| to.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|candidate| fs::symlink_metadata(candidate).is_err())
+        .expect("some number is free")
+}
+
+/// Moves a file to `to`, making the folder it goes into. Never replaces anything: when a
+/// file of that name is there, a number is added, as in `report (2).pdf`. Across drives the
+/// file is copied and then the original deleted. Returns where it ended up.
+pub fn move_file(from: &Path, to: &Path) -> io::Result<PathBuf> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    // Another file can arrive between finding a free name and moving, so try again.
+    for _ in 0..20 {
+        let target = free_name(to);
+        match handyman_win::move_no_replace(from, &target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free name for it"))
+}
+
+/// A failed move in plain words. For a file in use it asks Windows which app has it open.
+pub fn move_error(err: &io::Error, path: &Path) -> String {
+    if in_use(err) {
+        return plain_error(err, path).replace("so it was left", "so it stayed");
+    }
+    match err.kind() {
+        io::ErrorKind::NotFound => "It was already gone.".into(),
+        io::ErrorKind::PermissionDenied => "Windows refused access, so it stayed.".into(),
+        _ => format!("Couldn't move it: {err}."),
+    }
+}
+
 /// Windows' "file in use" errors: another program has it open, or has part of it locked.
 const SHARING_VIOLATION: i32 = 32;
 const LOCK_VIOLATION: i32 = 33;
@@ -201,6 +249,32 @@ pub fn plain_error(err: &io::Error, path: &Path) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn moves_never_replace_and_add_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("report.pdf"), "new").unwrap();
+        fs::create_dir_all(root.join("Documents")).unwrap();
+        fs::write(root.join("Documents/report.pdf"), "old").unwrap();
+        fs::write(root.join("Documents/report (2).pdf"), "older").unwrap();
+
+        let to = move_file(&root.join("report.pdf"), &root.join("Documents/report.pdf")).unwrap();
+        assert_eq!(to, root.join("Documents/report (3).pdf"));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        assert_eq!(fs::read_to_string(root.join("Documents/report.pdf")).unwrap(), "old");
+        assert!(!root.join("report.pdf").exists());
+
+        // The folder it goes into is made.
+        fs::write(root.join("song.mp3"), "la").unwrap();
+        let to = move_file(&root.join("song.mp3"), &root.join("Audio/song.mp3")).unwrap();
+        assert_eq!(to, root.join("Audio/song.mp3"));
+
+        // No extension.
+        fs::write(root.join("README"), "a").unwrap();
+        fs::write(root.join("Audio/README"), "b").unwrap();
+        assert_eq!(free_name(&root.join("Audio/README")), root.join("Audio/README (2)"));
+    }
 
     fn never() -> impl Fn() -> bool {
         || false

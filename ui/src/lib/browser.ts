@@ -43,7 +43,12 @@ export const MODULES: ModuleState[] = [
     summary: 'Sorts new files into folders by type, and can undo every move.',
     phase: 4,
     on: true,
-    actions: [{ kind: 'organiseDownloads', name: 'Organise Downloads', release: 'v1', guard: 'preview', needsAdmin: false }],
+    actions: [
+      { kind: 'organiseDownloads', name: 'Organise Downloads', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'organiseDesktop', name: 'Organise Desktop', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'sortScreenshotsByMonth', name: 'Sort screenshots by month', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'organiseFolder', name: 'Organise a folder you pick', release: 'v1', guard: 'preview', needsAdmin: false },
+    ],
   },
   {
     id: 'power',
@@ -84,6 +89,8 @@ export const MODULES: ModuleState[] = [
 
 const weekly = (day: 'sun' | 'sat', time = '20:00'): Trigger => ({ type: 'schedule', repeat: 'weekly', days: [day], time, catchUp: true });
 
+const DOWNLOADS = 'C:\\Users\\you\\Downloads';
+
 /** The folders the stand-in "finds" for project tasks, as the real module does from the PC. */
 const CODE_FOLDERS = ['C:\\Users\\you\\source\\repos', 'D:\\Projects', 'D:\\Work'];
 
@@ -117,6 +124,33 @@ const recipes: Recipe[] = [
     when: [{ type: 'shortcut', keys: 'Win+Ctrl+Alt+C' }],
     if: [],
     do: [{ type: 'clearTemp', olderThanDays: 1 }, { type: 'emptyRecycleBin' }],
+  },
+  {
+    format: 1,
+    name: 'Organise Downloads',
+    enabled: true,
+    when: [{ type: 'newFile', folder: DOWNLOADS }],
+    if: [],
+    do: [{ type: 'organiseDownloads' }],
+    builtin: 'organise-downloads',
+  },
+  {
+    format: 1,
+    name: 'Organise Desktop',
+    enabled: false,
+    when: [{ type: 'newFile', folder: 'C:\\Users\\you\\Desktop' }],
+    if: [],
+    do: [{ type: 'organiseDesktop' }],
+    builtin: 'organise-desktop',
+  },
+  {
+    format: 1,
+    name: 'Sort screenshots by month',
+    enabled: false,
+    when: [{ type: 'schedule', repeat: 'monthly', days: [], time: '10:00', catchUp: true }],
+    if: [],
+    do: [{ type: 'sortScreenshotsByMonth', leaveThisMonth: true }],
+    builtin: 'sort-screenshots-by-month',
   },
 ];
 
@@ -154,7 +188,16 @@ function record(
 ) {
   const row: RunRow = { id: nextRun++, taskId: task.id, taskName: task.name, changedBytes: run.freedBytes, ...run };
   runs.unshift(row);
-  lines.forEach((line, i) => activity.push({ id: activity.length + i + 1, runId: row.id, ...line }));
+  lines.forEach((line, i) =>
+    activity.push({
+      id: activity.length + i + 1,
+      runId: row.id,
+      ...(line.kind === 'moved' || line.kind === 'recycled'
+        ? { undo: { expiresAt: new Date(+new Date(line.at) + 30 * 86_400_000).toISOString(), undoneAt: null } }
+        : {}),
+      ...line,
+    }),
+  );
   task.lastRun = row;
   return row;
 }
@@ -200,6 +243,29 @@ record(
     { at: hoursAgo(5), kind: 'skipped', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\chrome_drag', detail: 'In use by Google Chrome', bytes: null },
   ],
 );
+
+// New files sorted out of Downloads two hours ago.
+const SORTED: [string, string, number][] = [
+  ['Invoice-2026-11.pdf', 'Documents\\Invoices', 0.4],
+  ['IMG_20261208_1932.jpg', 'Images', 3.1],
+  ['node-v24.11.0-x64.msi', 'Installers', 31],
+  ['brand-assets.zip', 'Archives', 18.6],
+];
+record(
+  tasks[6],
+  { startedBy: 'newFile', startedAt: hoursAgo(2), finishedAt: hoursAgo(2), outcome: 'done', freedBytes: 0, summary: 'Moved 4 files, 1 skipped' },
+  [
+    ...SORTED.map(([name, folder, mb]) => ({
+      at: hoursAgo(2),
+      kind: 'moved',
+      path: `${DOWNLOADS}\\${name}`,
+      detail: `${DOWNLOADS}\\${folder}\\${name}`,
+      bytes: mb * MB,
+    })),
+    { at: hoursAgo(2), kind: 'skipped', path: `${DOWNLOADS}\\ubuntu-26.04.iso.crdownload`, detail: 'Still downloading, so it stays.', bytes: null },
+  ],
+);
+tasks[6].lastRun!.changedBytes = 0;
 
 /** Whether the first-run setup is done. Open the screens with ?setup to see it. */
 let setupDone = typeof location === 'undefined' || !location.search.includes('setup');
@@ -261,6 +327,53 @@ function samplePlan(task: TaskView): TaskPlan {
             group: 'Screenshots',
             bytes: (1.4 + i * 0.3) * MB,
             modified: hoursAgo(days * 24),
+            detail: null,
+          })),
+          skipped: [],
+        },
+      ],
+    };
+  }
+  if (step.type === 'organiseDownloads' || step.type === 'organiseDesktop' || step.type === 'organiseFolder') {
+    const found: [string, string, number, number][] = [
+      ['Q4-report-final.docx', 'Documents', 0.2, 1],
+      ['Screenshot 2026-12-08 141502.png', 'Images', 0.9, 1],
+      ['vlc-3.0.23-win64.exe', 'Installers', 44, 2],
+      ['Invoice-2026-12.pdf', 'Documents\\Invoices', 0.3, 3],
+      ['holiday-clips.mp4', 'Videos', 212, 4],
+    ];
+    return {
+      ...base,
+      steps: [
+        {
+          ...planned,
+          items: found.map(([name, folder, mb, days]) => ({
+            change: 'move',
+            path: `${DOWNLOADS}\\${name}`,
+            to: `${DOWNLOADS}\\${folder}\\${name}`,
+            group: folder.split('\\')[0],
+            bytes: mb * MB,
+            modified: hoursAgo(days * 24),
+            detail: null,
+          })),
+          skipped: [{ path: `${DOWNLOADS}\\setup.exe.crdownload`, why: 'Still downloading, so it stays.' }],
+        },
+      ],
+    };
+  }
+  if (step.type === 'sortScreenshotsByMonth') {
+    return {
+      ...base,
+      steps: [
+        {
+          ...planned,
+          items: ['2026-10-14 093011', '2026-10-30 171245', '2026-11-03 101502', '2026-11-21 154410'].map((stamp, i) => ({
+            change: 'move',
+            path: `${SHOTS}\\Screenshot ${stamp}.png`,
+            to: `${SHOTS}\\${stamp.slice(0, 7)}\\Screenshot ${stamp}.png`,
+            group: stamp.slice(0, 7),
+            bytes: (1.1 + i * 0.2) * MB,
+            modified: hoursAgo((50 - i * 10) * 24),
             detail: null,
           })),
           skipped: [],
@@ -370,6 +483,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           .filter((item) => !approve?.keep.some((kept) => kept.path === item.path && (kept.modified ?? null) === (item.modified ?? null)));
         const changedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
         const recycled = items.some((item) => item.change === 'toRecycleBin');
+        const moved = items.some((item) => item.change === 'move');
         previews.delete(id);
         task.waiting = null;
         // Runs take a moment, in the background, as they do in the app.
@@ -386,11 +500,21 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
                 startedAt: now,
                 finishedAt: now,
                 outcome: 'done',
-                freedBytes: recycled ? 0 : changedBytes,
-                changedBytes,
-                summary: recycled ? `Sent ${items.length} items to the Recycle Bin` : `Deleted ${items.length} items`,
+                freedBytes: recycled || moved ? 0 : changedBytes,
+                changedBytes: moved ? 0 : changedBytes,
+                summary: moved
+                  ? `Moved ${items.length} files`
+                  : recycled
+                    ? `Sent ${items.length} items to the Recycle Bin`
+                    : `Deleted ${items.length} items`,
               },
-              items.map((item) => ({ at: now, kind: recycled ? 'recycled' : 'deleted', path: item.path, detail: null, bytes: item.bytes })),
+              items.map((item) => ({
+                at: now,
+                kind: moved ? 'moved' : recycled ? 'recycled' : 'deleted',
+                path: item.path,
+                detail: moved ? item.to : null,
+                bytes: item.bytes,
+              })),
             );
             setTimeout(changed);
             resolve({ result: 'recorded', run } satisfies RunResult);
@@ -405,6 +529,21 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       }
       case 'run_activity':
         return activity.filter((line) => line.runId === id);
+      case 'activity_undo': {
+        let putBack = 0;
+        for (const lineId of args.ids as number[]) {
+          const line = activity.find((l) => l.id === lineId);
+          if (line?.undo && line.undo.undoneAt === null) {
+            line.undo.undoneAt = new Date().toISOString();
+            putBack += 1;
+          }
+        }
+        return {
+          putBack,
+          problems: [],
+          sentence: putBack === 0 ? 'Nothing to undo' : putBack === 1 ? 'Put back 1 file' : `Put back ${putBack} files`,
+        };
+      }
       case 'activity_totals': {
         const now = new Date();
         const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));

@@ -14,6 +14,7 @@ mod machine;
 mod shortcuts;
 mod tasks;
 mod tray;
+mod watcher;
 mod worker;
 
 use std::sync::Mutex;
@@ -48,6 +49,15 @@ pub struct AppState {
     pub worker: Worker,
     /// The keyboard shortcuts that run tasks.
     pub shortcuts: shortcuts::Shortcuts,
+    /// The folders watched for new files.
+    pub watch: watcher::Watch,
+}
+
+/// Brings the keyboard shortcuts and watched folders in step with the tasks, after
+/// anything that could change them. Must not be called while the database is locked.
+pub fn tasks_changed(app: &AppHandle) {
+    shortcuts::sync(app);
+    watcher::sync(app);
 }
 
 fn main() {
@@ -87,8 +97,10 @@ fn main() {
                 modules,
                 worker: Worker::start(app.handle().clone()),
                 shortcuts: shortcuts::Shortcuts::default(),
+                watch: watcher::Watch::new(),
             });
             shortcuts::sync(app.handle());
+            watcher::Watch::start(app.handle());
             let state = app.state::<AppState>();
             for task in at_startup {
                 state.worker.queue(RunRequest::new(task.task_id, task.started_by));
@@ -118,6 +130,7 @@ fn main() {
             tasks::task_save,
             tasks::task_delete,
             tasks::task_set_enabled,
+            tasks::activity_undo,
             tasks::task_run,
             tasks::task_preview,
             tasks::task_waiting_preview,

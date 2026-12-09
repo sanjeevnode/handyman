@@ -1,5 +1,6 @@
 //! Running a task, from checks to the activity log.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use handyman_module::{Change, ItemOutcome, NeverTouch, PlanItem, Registry, WorkContext};
@@ -52,6 +53,9 @@ pub enum RunResult {
     NeedsPreview { plan: TaskPlan, run: Option<RunRow> },
     /// It would end the user's work, so it needs a yes first. Nothing changed.
     NeedsConfirm { plan: TaskPlan },
+    /// A new file started it and there was nothing to do yet, such as a download still
+    /// going. Not recorded: a run for every file that arrives would bury the log.
+    Quiet,
 }
 
 /// Runs tasks. Holds the database lock only for moments, never while files are scanned
@@ -73,6 +77,9 @@ impl Runner<'_> {
         // Read fresh for every run, so a path added to the list a moment ago counts.
         let never_touch = never_touch_rules(&lock(self.store))?;
         match self.prepare(&task, &request, stop, &never_touch) {
+            Ok(Prepared::Act(plan)) if request.started_by == StartedBy::NewFile && plan.item_count() == 0 => {
+                Ok(RunResult::Quiet)
+            }
             Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch),
             Ok(Prepared::Skip(why)) => self.record(&task, request.started_by, Outcome::Skipped, &why),
             Ok(Prepared::Confirm(plan)) => Ok(RunResult::NeedsConfirm { plan }),
@@ -145,7 +152,8 @@ impl Runner<'_> {
         // one exception is the big-change check: much more than usual waits for a look.
         if plan.needs_preview() && request.approved.is_none() {
             let last_time = lock(self.store).last_changed_bytes(task.id)?;
-            if let Some(warning) = big_change(plan.total_bytes(), last_time) {
+            // Moves are left out: nothing is removed, and each can be undone.
+            if let Some(warning) = big_change(plan.removed_bytes(), last_time) {
                 let mut plan = plan;
                 plan.warning = Some(warning);
                 return Ok(Prepared::Preview(plan));
@@ -279,30 +287,8 @@ impl<'a> Log<'a> {
     fn item(&mut self, item: &PlanItem, outcome: ItemOutcome) {
         let path = item.path.as_ref().map(|path| path.display().to_string());
         let entry = match outcome {
-            ItemOutcome::Done { freed } => {
-                // A permanent delete changed what it freed. Anything else (the Recycle
-                // Bin, a move) frees nothing but still changed the item's whole size.
-                let changed = match item.change {
-                    Change::DeleteForever => freed,
-                    _ => item.bytes,
-                };
-                self.freed += freed;
-                self.changed += changed;
-                match self.done.iter_mut().find(|(change, _)| *change == item.change) {
-                    Some((_, count)) => *count += 1,
-                    None => self.done.push((item.change, 1)),
-                }
-                let detail = match item.change {
-                    Change::Move => item.to.as_ref().map(|to| to.display().to_string()),
-                    _ => item.detail.clone(),
-                };
-                ActivityEntry {
-                    kind: done_kind(item.change).into(),
-                    path,
-                    detail,
-                    bytes: Some(changed),
-                }
-            }
+            ItemOutcome::Done { freed } => self.changed_entry(item, path, freed, None),
+            ItemOutcome::Moved { to } => self.changed_entry(item, path, 0, Some(to)),
             ItemOutcome::Skipped(why) => {
                 self.skipped += 1;
                 ActivityEntry {
@@ -323,6 +309,41 @@ impl<'a> Log<'a> {
             }
         };
         self.push(entry);
+    }
+
+    /// An item that was changed. A move's line says where the file went.
+    fn changed_entry(
+        &mut self,
+        item: &PlanItem,
+        path: Option<String>,
+        freed: u64,
+        moved_to: Option<PathBuf>,
+    ) -> ActivityEntry {
+        // A permanent delete changed what it freed. Anything else (the Recycle Bin, a
+        // move) frees nothing but still changed the item's whole size.
+        let changed = match item.change {
+            Change::DeleteForever => freed,
+            _ => item.bytes,
+        };
+        self.freed += freed;
+        self.changed += changed;
+        match self.done.iter_mut().find(|(change, _)| *change == item.change) {
+            Some((_, count)) => *count += 1,
+            None => self.done.push((item.change, 1)),
+        }
+        let detail = match item.change {
+            Change::Move => moved_to
+                .as_ref()
+                .or(item.to.as_ref())
+                .map(|to| to.display().to_string()),
+            _ => item.detail.clone(),
+        };
+        ActivityEntry {
+            kind: done_kind(item.change).into(),
+            path,
+            detail,
+            bytes: Some(changed),
+        }
     }
 
     fn push(&mut self, entry: ActivityEntry) {
@@ -690,6 +711,36 @@ mod tests {
         assert!(files[1].exists());
         let log = lock(&store).activity(run.id).unwrap();
         assert_eq!(log[0].entry.detail.as_deref(), Some("On your never-touch list."));
+    }
+
+    #[test]
+    fn a_new_file_run_with_nothing_to_do_leaves_no_record() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+        let run = |started_by| {
+            runner(&store, &registry, &machine)
+                .run(RunRequest::new(task.id, started_by), &StopFlag::new())
+                .unwrap()
+        };
+
+        assert!(matches!(run(StartedBy::NewFile), RunResult::Quiet));
+        assert!(lock(&store).last_run(task.id).unwrap().is_none());
+
+        make_files(dir.path(), &[("a.tmp", 10)]);
+        assert_eq!(recorded(run(StartedBy::NewFile)).outcome, Some(Outcome::Done));
+        // The button still records that there was nothing to do.
+        assert_eq!(
+            recorded(run(StartedBy::Button)).summary.as_deref(),
+            Some("Nothing to do")
+        );
     }
 
     #[test]

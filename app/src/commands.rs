@@ -51,7 +51,7 @@ pub fn setup_finish(app: AppHandle, state: State<'_, AppState>, turn_on: Vec<i64
         }
         finish_setup(&store).map_err(|err| err.to_string())?;
     }
-    crate::shortcuts::sync(&app);
+    crate::tasks_changed(&app);
     Ok(())
 }
 
@@ -118,9 +118,8 @@ pub fn set_module_on(app: AppHandle, state: State<'_, AppState>, id: String, on:
         return Err(format!("There is no module called \"{id}\"."));
     }
     save_module_on(&lock(&state.store), &id, on).map_err(|err| err.to_string())?;
-    if id == "shortcuts" {
-        crate::shortcuts::sync(&app);
-    }
+    // Tasks of a module turned off stop watching their folders and their shortcuts.
+    crate::tasks_changed(&app);
     Ok(())
 }
 

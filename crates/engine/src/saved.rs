@@ -91,9 +91,10 @@ fn save_never_touch(store: &Store, list: &[PathBuf]) -> std::result::Result<(), 
 }
 
 /// The never-touch rules for this PC: Windows' own folders, the user folder and its main
-/// folders, and the user's list.
+/// folders, the user's list, and what the user put back with Undo.
 pub fn never_touch_rules(store: &Store) -> Result<NeverTouch> {
-    Ok(NeverTouch::this_pc(&never_touch_list(store)?))
+    let rules = NeverTouch::this_pc(&never_touch_list(store)?);
+    Ok(store.put_back_paths()?.into_iter().fold(rules, NeverTouch::put_back))
 }
 
 /// Checks a recipe and saves it, as a new task (`id` None) or over an existing one.
@@ -174,6 +175,34 @@ pub fn shortcut_tasks(store: &Store, only_on: bool) -> Result<Vec<ShortcutTask>>
                 task_id: task.id,
                 name: task.name,
                 keys,
+            })
+        })
+        .collect())
+}
+
+/// A task that runs when a new file arrives in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFileTask {
+    pub task_id: i64,
+    /// The folders it watches, as written (they can hold %VARS%).
+    pub folders: Vec<String>,
+}
+
+/// The tasks that are on and run when a new file arrives in a folder. Tasks that can't
+/// run as they are, such as one whose module is turned off, are left out.
+pub fn new_file_tasks(store: &Store, registry: &Registry) -> Result<Vec<NewFileTask>> {
+    let on = modules_on(store, registry)?;
+    Ok(store
+        .tasks()?
+        .into_iter()
+        .filter(|task| task.enabled)
+        .filter_map(|task| {
+            let recipe = Recipe::from_json(&task.recipe).ok()?;
+            registry.check_recipe(&recipe, |id| on.contains(&id)).ok()?;
+            let folders = recipe.watched_folders();
+            (!folders.is_empty()).then_some(NewFileTask {
+                task_id: task.id,
+                folders,
             })
         })
         .collect())

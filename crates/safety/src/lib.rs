@@ -61,6 +61,8 @@ enum Kind {
     Folder,
     /// On the user's never-touch list: it, everything inside, and anything that holds it.
     Listed,
+    /// The user put it back with Undo: like the list, without them adding it.
+    PutBack,
 }
 
 impl NeverTouch {
@@ -137,6 +139,12 @@ impl NeverTouch {
         self.with(path.into(), Kind::Listed)
     }
 
+    /// The user put it back where it was with Undo, so tasks leave it there: never move or
+    /// delete it, anything inside it, or anything that holds it.
+    pub fn put_back(self, path: impl Into<PathBuf>) -> Self {
+        self.with(path.into(), Kind::PutBack)
+    }
+
     fn with(mut self, shown: PathBuf, kind: Kind) -> Self {
         if let Some(key) = key(&shown) {
             self.areas.push(Area { key, shown, kind });
@@ -185,6 +193,12 @@ impl NeverTouch {
                 }
                 Kind::Listed if holds(area) => {
                     return Err(format!("Holds {shown}, which is on your never-touch list."));
+                }
+                Kind::PutBack if area.key.len() <= key.len() && key.starts_with(&area.key) => {
+                    return Err("You put it back with Undo, so it stays where it is.".into());
+                }
+                Kind::PutBack if holds(area) => {
+                    return Err(format!("Holds {shown}, which you put back with Undo."));
                 }
                 _ => {}
             }
@@ -456,6 +470,17 @@ mod tests {
     }
 
     #[cfg(not(windows))]
+    #[test]
+    fn things_put_back_with_undo_stay() {
+        let rules = NeverTouch::empty().put_back("/d/Downloads/report.pdf");
+        assert_eq!(
+            rules.check(Path::new("/d/downloads/REPORT.pdf")),
+            Err("You put it back with Undo, so it stays where it is.".into())
+        );
+        assert!(rules.check(Path::new("/d/Downloads/other.pdf")).is_ok());
+        assert!(rules.check(Path::new("/d/Downloads")).is_err(), "it holds the file");
+    }
+
     #[test]
     fn the_never_touch_list_covers_the_folder_and_everything_in_it() {
         assert!(!ok("/d/Photos"));

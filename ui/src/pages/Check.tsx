@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { api, errorText } from '@/lib/api';
-import { age, size } from '@/lib/format';
+import { age, moveTarget, size } from '@/lib/format';
 import { useNav } from '@/lib/nav';
 import type { PlanItem, RunRow, TaskPlan } from '@/lib/types';
 import { sentence } from '@/lib/useRun';
@@ -249,7 +249,11 @@ export function Check({ taskId }: { taskId: number }) {
         <Button onClick={() => go({ page: 'tasks' })}>{items.length > 0 ? 'Not now' : 'Close'}</Button>
         {items.length > 0 && included.length > 0 && (
           <span className="ml-2 text-caption text-muted">
-            {forever.length > 0 ? "Deleted for good can't be undone." : 'You can restore them from the Recycle Bin.'}
+            {forever.length > 0
+              ? "Deleted for good can't be undone."
+              : recycled.length > 0
+                ? 'You can put them back from Activity for 30 days, or from the Recycle Bin.'
+                : 'You can undo each move from Activity for 30 days.'}
           </span>
         )}
       </footer>
@@ -286,7 +290,7 @@ function ItemRow({
         <span className="text-caption text-muted">
           {item.modified && `${changed} ${age(item.modified)} ago`}
           {item.change === 'toRecycleBin' && ' · to the Recycle Bin'}
-          {item.change === 'move' && item.to && ` · to ${item.to}`}
+          {item.change === 'move' && item.to && ` · to ${moveTarget(item.path, item.to)}`}
           {note && `${item.modified ? ' · ' : ''}${note}`}
         </span>
       </div>

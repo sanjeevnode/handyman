@@ -1,11 +1,11 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Empty, Group, Page, PageHeader } from '@/components/Layout';
 import { RunStatusIcon } from '@/components/RunStatus';
 import { Button } from '@/components/ui/button';
 import { api, errorText, onRunsChanged } from '@/lib/api';
-import { dayHeading, size, STARTED_BY } from '@/lib/format';
+import { dayHeading, moveTarget, size, STARTED_BY } from '@/lib/format';
 import type { ActivityRow, Outcome, RunRow } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -117,20 +117,41 @@ export function Activity() {
       )}
 
       <p className="m-0 max-w-[640px] text-caption text-muted">
-        Anything sent to the Recycle Bin can be restored from there. Temp files and other things deleted for good can't be
-        brought back.
+        Moved files and things sent to the Recycle Bin can be undone here for 30 days. Temp files and other things deleted
+        for good can't be brought back.
       </p>
     </Page>
   );
 }
 
+/** Whether a line can be undone now. */
+function undoable(line: ActivityRow): boolean {
+  return !!line.undo && line.undo.undoneAt === null && new Date(line.undo.expiresAt).getTime() > Date.now();
+}
+
 function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle: () => void }) {
   const [lines, setLines] = useState<ActivityRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && lines === null) api.activity(run.id).then(setLines, () => setLines([]));
   }, [open, lines, run.id]);
 
+  async function undo(ids: number[]) {
+    setBusy(true);
+    try {
+      const answer = await api.undo(ids);
+      setSaid(answer.sentence);
+    } catch (error) {
+      setSaid(errorText(error));
+    } finally {
+      setBusy(false);
+      api.activity(run.id).then(setLines, () => undefined);
+    }
+  }
+
+  const canUndo = (lines ?? []).filter(undoable);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div className="border-b border-line last:border-b-0">
@@ -161,16 +182,47 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
       </button>
       {open && (
         <div className="flex flex-col gap-1 px-4 pb-4 pl-[100px]">
+          {(canUndo.length > 1 || said) && (
+            <div className="mb-2 flex min-h-8 items-center gap-3">
+              {canUndo.length > 1 && (
+                <Button size="sm" disabled={busy} onClick={() => void undo(canUndo.map((line) => line.id))}>
+                  <Undo2 className="size-4" />
+                  Undo all {canUndo.length}
+                </Button>
+              )}
+              {said && (
+                <span role="status" className="text-caption text-soft">
+                  {said}
+                </span>
+              )}
+            </div>
+          )}
           {lines === null && <span className="text-caption text-muted">Loading…</span>}
           {lines?.length === 0 && <span className="text-caption text-muted">No changes were made.</span>}
           {lines?.slice(0, 200).map((line) => (
-            <span key={line.id} className="flex gap-2 text-caption">
+            <span key={line.id} className="flex min-h-6 items-center gap-2 text-caption">
               <span className={cn('w-16 shrink-0', KIND_COLOUR[line.kind] ?? 'text-soft')}>{KIND_WORD[line.kind] ?? line.kind}</span>
               <span data-selectable className="min-w-0 flex-1 truncate font-mono text-soft" title={line.path ?? undefined}>
                 {line.path ?? ''}
-                {line.detail && <span className="font-sans text-muted"> · {line.detail}</span>}
+                {line.detail && (
+                  <span className="font-sans text-muted">
+                    {line.kind === 'moved' ? ` → ${moveTarget(line.path, line.detail)}` : ` · ${line.detail}`}
+                  </span>
+                )}
               </span>
               {line.bytes ? <span className="shrink-0 text-muted tabular-nums">{size(line.bytes)}</span> : null}
+              {line.undo?.undoneAt ? (
+                <span className="w-14 shrink-0 text-right text-muted">Undone</span>
+              ) : undoable(line) ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void undo([line.id])}
+                  className="w-14 shrink-0 rounded-[var(--radius-control)] text-right text-action-text hover:underline disabled:opacity-50"
+                >
+                  Undo
+                </button>
+              ) : null}
             </span>
           ))}
           {lines && lines.length > 200 && <span className="text-caption text-muted">…and {lines.length - 200} more</span>}

@@ -176,6 +176,8 @@ pub enum RecipeError {
     BadTime(String),
     #[error("a weekly task needs at least one day")]
     NoDays,
+    #[error("pick the folder to watch for new files")]
+    NoWatchFolder,
     /// A keyboard shortcut that can't be used. The text is a whole sentence.
     #[error("{0}")]
     BadShortcut(String),
@@ -202,6 +204,17 @@ impl Recipe {
             Trigger::Shortcut { keys } => Keys::parse(keys).ok(),
             _ => None,
         })
+    }
+
+    /// The folders the task watches for new files, as written (they can hold %VARS%).
+    pub fn watched_folders(&self) -> Vec<String> {
+        self.when
+            .iter()
+            .filter_map(|trigger| match trigger {
+                Trigger::NewFile { folder } if !folder.trim().is_empty() => Some(folder.trim().to_owned()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Reads and checks a recipe from JSON.
@@ -245,6 +258,9 @@ impl Recipe {
                 }
                 Trigger::Shortcut { keys } => {
                     Keys::parse(keys).map_err(RecipeError::BadShortcut)?;
+                }
+                Trigger::NewFile { folder } if folder.trim().is_empty() => {
+                    return Err(RecipeError::NoWatchFolder);
                 }
                 _ => {}
             }

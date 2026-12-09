@@ -188,13 +188,19 @@ fn screenshots_go_to_the_recycle_bin_and_renamed_ones_stay() {
     setup.file("screenshots/Screenshot (3).png", 10, 45);
     setup.file("screenshots/Login bug.png", 10, 60);
     setup.file("screenshots/Screenshot 2026-12-08 101500.png", 10, 1);
+    // A month folder Organising made is looked in; a folder the user made is not.
     setup.file("screenshots/2026-10/Screenshot 2026-10-02 101500.png", 10, 60);
+    setup.file("screenshots/Bugs/Screenshot 2026-10-03 101500.png", 10, 60);
 
     let plan = setup.plan(SCREENSHOTS);
     assert_eq!(
         paths(&plan),
-        ["Screenshot (3).png", "Screenshot 2026-10-01 101500.png"],
-        "renamed, new and sorted-into-subfolder screenshots stay"
+        [
+            "Screenshot (3).png",
+            "Screenshot 2026-10-01 101500.png",
+            "Screenshot 2026-10-02 101500.png"
+        ],
+        "renamed, new and screenshots in the user's own folders stay"
     );
     assert!(plan.items.iter().all(|item| item.change == Change::ToRecycleBin));
     assert_eq!(plan.items[0].group, "screenshots");
@@ -206,7 +212,7 @@ fn screenshots_go_to_the_recycle_bin_and_renamed_ones_stay() {
             .all(|(_, outcome)| *outcome == ItemOutcome::Done { freed: 0 })
     );
     assert!(!setup.path("screenshots/Screenshot (3).png").exists());
-    assert_eq!(setup.bin.items().len(), 2, "they can be restored from the Recycle Bin");
+    assert_eq!(setup.bin.items().len(), 3, "they can be restored from the Recycle Bin");
     assert!(setup.path("screenshots/Login bug.png").exists());
 }
 
@@ -237,9 +243,11 @@ fn downloads_clear_only_the_chosen_kinds() {
     setup.file("downloads/tax return.pdf", 100, 90);
     setup.file("downloads/new-setup.msi", 100, 3);
     setup.file("downloads/folder/old-setup.exe", 100, 90);
+    // Organising sorts installers into a folder of their own: they're found there too.
+    setup.file("downloads/Installers/sorted-setup.exe", 200, 90);
 
     let plan = setup.plan(DOWNLOADS);
-    assert_eq!(paths(&plan), ["Windows.ISO", "setup.exe"]);
+    assert_eq!(paths(&plan), ["Windows.ISO", "setup.exe", "sorted-setup.exe"]);
     assert_eq!(plan.items[0].group, "Disk images", "biggest first");
     assert_eq!(plan.items[1].group, "Installers");
 

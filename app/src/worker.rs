@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use handyman_engine::{RunRequest, RunResult, Runner, StopFlag, TaskPlan};
+use handyman_engine::{RunRequest, RunResult, Runner, StartedBy, StopFlag, TaskPlan};
 use handyman_safety::size_text as size;
 use handyman_store::Outcome;
 use serde::Serialize;
@@ -167,12 +167,12 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
             Ok(RunResult::Recorded { .. }) => {
                 lock(&previews).remove(&task_id);
             }
-            Err(_) => {}
+            Ok(RunResult::Quiet) | Err(_) => {}
         }
         // Every run happens here in the background, whatever started it. Its result shows
         // as a notification, unless the window is in front, where the user sees it anyway.
         if !started_by.by_the_user() || !crate::window_in_front(&app) {
-            notify(&app, &result);
+            notify(&app, &result, started_by);
         }
         if let Some(reply) = reply {
             let _ = reply.send(result);
@@ -181,13 +181,16 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
 }
 
 /// A short Windows notification with how a run went.
-fn notify(app: &AppHandle, result: &Reply) {
+fn notify(app: &AppHandle, result: &Reply, started_by: StartedBy) {
     let (title, body) = match result {
+        Ok(RunResult::Quiet) => return,
         Ok(RunResult::Recorded { run }) => {
             let name = run.task_name.clone().unwrap_or_else(|| "A task".into());
             match run.outcome {
                 // Quiet when a run was skipped for a condition: that's the task working.
                 Some(Outcome::Skipped) | None => return,
+                // Quiet too when new files were sorted: that happens all day.
+                Some(Outcome::Done) if started_by == StartedBy::NewFile => return,
                 Some(Outcome::Done) if run.freed_bytes > 0 => {
                     (name, format!("{}. Freed {}.", summary(run), size(run.freed_bytes)))
                 }
