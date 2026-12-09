@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use handyman_module::{NeverTouch, Registry};
+use handyman_module::{AppLists, NeverTouch, Registry};
 use handyman_safety::same_path;
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::{Keys, Recipe, RecipeError, Trigger};
@@ -88,6 +88,40 @@ pub fn remove_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
 fn save_never_touch(store: &Store, list: &[PathBuf]) -> std::result::Result<(), StoreError> {
     let json = serde_json::to_string(list).expect("paths always serialize");
     store.set_setting(NEVER_TOUCH, &json)
+}
+
+/// Where the user's app lists are kept.
+const APP_LISTS: &str = "apps.lists";
+
+/// The user's app lists: what Close everything never closes, and what else it closes.
+pub fn app_lists(store: &Store) -> Result<AppLists> {
+    Ok(store
+        .setting(APP_LISTS)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+/// Saves the user's app lists, tidied: names trimmed and lowercased, each once, in order.
+pub fn set_app_lists(store: &Store, lists: &AppLists) -> Result<AppLists> {
+    let tidy = |names: &[String]| {
+        let mut names: Vec<String> = names
+            .iter()
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let lists = AppLists {
+        never_close: tidy(&lists.never_close),
+        also_close: tidy(&lists.also_close),
+    };
+    store.set_setting(
+        APP_LISTS,
+        &serde_json::to_string(&lists).expect("lists always serialize"),
+    )?;
+    Ok(lists)
 }
 
 /// The never-touch rules for this PC: Windows' own folders, the user folder and its main

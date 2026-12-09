@@ -81,6 +81,8 @@ fn context<'a>(stop: &'a StopFlag, never_touch: &'a NeverTouch) -> WorkContext<'
         conditions: &[],
         never_touch,
         now: Timestamp::now(),
+        apps: handyman_module::AppLists::none(),
+        prompt: &handyman_module::Unseen,
     }
 }
 

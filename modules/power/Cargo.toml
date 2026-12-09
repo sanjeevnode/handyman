@@ -1,6 +1,6 @@
 [package]
 name = "handyman-mod-power"
-description = "Power and apps: shut down, restart, close everything, the shutdown timer and free up memory."
+description = "Power and apps: shut down, restart, sleep, lock, close everything and close apps."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,12 @@ publish.workspace = true
 [dependencies]
 handyman-module.workspace = true
 handyman-tasks.workspace = true
+handyman-win.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+jiff.workspace = true
 
 [lints]
 workspace = true

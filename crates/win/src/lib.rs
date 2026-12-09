@@ -15,6 +15,13 @@ pub fn square_corners(hwnd: isize) {
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod apps;
+pub use apps::{
+    Memory, OpenApp, PowerOff, Program, ask_program_to_close, ask_to_close, can_hibernate, disconnect_vpn, force_close,
+    is_running, lock, memory, open_apps, power_off, program_name, programs, run_quietly, still_open, suspend,
+    vpn_connections,
+};
+
 /// Folders Windows keeps track of. Each can live somewhere other than its usual place:
 /// moved to another drive, or into OneDrive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

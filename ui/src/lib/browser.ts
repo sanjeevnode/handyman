@@ -64,7 +64,6 @@ export const MODULES: ModuleState[] = [
       { kind: 'hibernate', name: 'Hibernate', release: 'v1', guard: 'none', needsAdmin: false },
       { kind: 'lock', name: 'Lock', release: 'v1', guard: 'none', needsAdmin: false },
       { kind: 'closeEverything', name: 'Close everything', release: 'v1', guard: 'confirm', needsAdmin: false },
-      { kind: 'shutdownTimer', name: 'Shutdown timer', release: 'v1', guard: 'confirm', needsAdmin: false },
       { kind: 'closeApps', name: 'Close apps', release: 'v1', guard: 'confirm', needsAdmin: false },
     ],
   },

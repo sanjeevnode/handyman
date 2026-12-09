@@ -1,7 +1,7 @@
 //! Commands for tasks, runs and the activity log.
 
 use handyman_engine::{
-    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, Undone, lock, modules_on, never_touch_rules,
+    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, Undone, app_lists, lock, modules_on, never_touch_rules,
     plan_recipe, save_task, set_task_enabled, undo_activity,
 };
 use handyman_ops::SystemRecycleBin;
@@ -186,11 +186,16 @@ pub async fn task_run(
 pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (task, on, never_touch) = {
+        let (task, on, never_touch, apps) = {
             let store = lock(&state.store);
             let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
             let on = modules_on(&store, &state.modules).map_err(text)?;
-            (task, on, never_touch_rules(&store).map_err(text)?)
+            (
+                task,
+                on,
+                never_touch_rules(&store).map_err(text)?,
+                app_lists(&store).map_err(text)?,
+            )
         };
         let recipe = Recipe::from_json(&task.recipe).map_err(text)?;
         let plan = plan_recipe(
@@ -200,6 +205,7 @@ pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
             |module| on.contains(&module),
             &StopFlag::new(),
             &never_touch,
+            &apps,
             Timestamp::now(),
         )
         .map_err(text)?;

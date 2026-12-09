@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use handyman_module::{
-    ActionInfo, Change, Guard, ItemOutcome, Module, ModuleInfo, PlanItem, Registry, StepPlan, WorkContext, settings,
+    ActionInfo, Change, Guard, ItemOutcome, LeadIn, Module, ModuleInfo, PlanItem, Registry, StepPlan, WorkContext,
+    settings,
 };
 use handyman_store::{Store, Timestamp};
 use handyman_tasks::{Recipe, Step, Trigger};
@@ -140,7 +141,8 @@ impl Module for Files {
     }
 }
 
-/// A pretend shut down: one item, nothing happens.
+/// A pretend shut down: one item, nothing happens. With `"clearFirst": folder`, it
+/// deletes the files in that folder first, as a lead-in that may fail.
 struct Power;
 
 impl Module for Power {
@@ -159,6 +161,16 @@ impl Module for Power {
     }
     fn check_step(&self, _step: &Step) -> Result<(), String> {
         Ok(())
+    }
+    fn lead_ins(&self, step: &Step) -> Vec<LeadIn> {
+        step.params
+            .get("clearFirst")
+            .map(|folder| LeadIn {
+                step: Step::with_settings("deleteFiles", serde_json::json!({ "folder": folder })),
+                must_finish: false,
+            })
+            .into_iter()
+            .collect()
     }
     fn plan(&self, _step: &Step, _cx: &WorkContext<'_>) -> Result<StepPlan, String> {
         let item = PlanItem {
@@ -207,6 +219,22 @@ pub fn delete_files_recipe(folder: &str) -> Recipe {
         when: vec![Trigger::Button],
         conditions: vec![],
         steps: vec![step],
+        builtin: None,
+    }
+}
+
+/// A pretend shut down that clears a folder first.
+pub fn shut_down_recipe(clear_first: &str) -> Recipe {
+    Recipe {
+        format: 1,
+        name: "Shut down".into(),
+        enabled: true,
+        when: vec![Trigger::Button],
+        conditions: vec![],
+        steps: vec![Step::with_settings(
+            "fakeShutDown",
+            serde_json::json!({ "clearFirst": clear_first }),
+        )],
         builtin: None,
     }
 }

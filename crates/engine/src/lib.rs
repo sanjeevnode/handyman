@@ -25,11 +25,11 @@ pub use conditions::{Machine, unmet_condition};
 pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
-pub use run::{RunRequest, RunResult, Runner};
+pub use run::{ACTION, RunRequest, RunResult, Runner};
 pub use saved::{
-    NewFileTask, ShortcutTask, add_never_touch, finish_setup, make_ready_made_tasks, module_is_on, modules_on,
-    never_touch_list, never_touch_rules, new_file_tasks, remove_never_touch, save_task, set_module_on,
-    set_task_enabled, setup_done, shortcut_tasks,
+    NewFileTask, ShortcutTask, add_never_touch, app_lists, finish_setup, make_ready_made_tasks, module_is_on,
+    modules_on, never_touch_list, never_touch_rules, new_file_tasks, remove_never_touch, save_task, set_app_lists,
+    set_module_on, set_task_enabled, setup_done, shortcut_tasks,
 };
 pub use undo::{Undone, undo_activity};
 
@@ -72,6 +72,8 @@ impl StartedBy {
 pub enum EngineError {
     #[error("There's no task with id {0}. It may have been deleted.")]
     NoTask(i64),
+    #[error("Run {0} wasn't saved in the activity log.")]
+    NoRun(i64),
     #[error("The task can't be read: {0}.")]
     Recipe(#[from] RecipeError),
     /// A task being saved isn't complete, such as a weekly schedule with no days.

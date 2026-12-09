@@ -19,7 +19,18 @@ use serde::de::DeserializeOwned;
 pub mod work;
 
 pub use handyman_safety::NeverTouch;
-pub use work::{Change, ItemOutcome, PlanItem, SkippedItem, StepPlan, StopFlag, WorkContext};
+pub use work::{
+    AppLists, Change, ItemOutcome, PlanItem, Prompt, SkippedItem, StepPlan, StopFlag, Stuck, Unseen, WorkContext,
+};
+
+/// A step that runs before another, such as "Clear Temp folder" before a shut down.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeadIn {
+    pub step: Step,
+    /// If it fails or is cancelled, the step after it doesn't run. Otherwise a failure is
+    /// logged and the step runs anyway.
+    pub must_finish: bool,
+}
 
 /// Which release an action ships in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -110,6 +121,14 @@ pub trait Module: Send + Sync {
     /// Checks one step's settings. Only called with a kind from [`Module::actions`].
     /// The message is shown to the user, so write it as a plain sentence.
     fn check_step(&self, step: &Step) -> Result<(), String>;
+
+    /// Steps to run first, from this module or another, such as "Clear Temp folder"
+    /// before a shut down. Each is planned and run as a step of its own. One whose module
+    /// is off, or that the task already has before this step, is left out.
+    fn lead_ins(&self, step: &Step) -> Vec<LeadIn> {
+        let _ = step;
+        Vec::new()
+    }
 
     /// Values worth offering for one setting of an action, such as the folders on this
     /// PC that hold projects. The task screen shows them next to the setting.
@@ -366,6 +385,8 @@ mod tests {
             conditions: &[],
             never_touch: &never_touch,
             now: jiff::Timestamp::UNIX_EPOCH,
+            apps: &AppLists::default(),
+            prompt: &Unseen,
         };
         assert_eq!(
             fake.plan(&wait, &cx),

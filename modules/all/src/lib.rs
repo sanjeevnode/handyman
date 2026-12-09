@@ -9,7 +9,7 @@ pub fn all() -> Vec<Box<dyn Module>> {
         Box::new(handyman_mod_cleaning::Cleaning::new()),
         Box::new(handyman_mod_dev_cleaning::DevCleaning::new()),
         Box::new(handyman_mod_organising::Organising::new()),
-        Box::new(handyman_mod_power::Power),
+        Box::new(handyman_mod_power::Power::new()),
         Box::new(handyman_mod_shortcuts::Shortcuts),
         Box::new(handyman_mod_ssh::Ssh),
         Box::new(handyman_mod_custom::Custom),
@@ -50,14 +50,15 @@ mod tests {
     }
 
     #[test]
-    fn every_shortcut_starts_an_action_that_exists() {
-        let registry = registry();
+    fn every_shortcut_starts_a_ready_made_task_with_those_keys() {
+        let made = registry().ready_made();
         for (keys, target) in DEFAULTS {
-            if let Target::Action(kind) = target {
-                assert!(
-                    registry.action(kind).is_some(),
-                    "{keys} starts {kind}, which no module offers"
-                );
+            if let Target::Task(id) = target {
+                let task = made
+                    .iter()
+                    .find(|recipe| recipe.builtin.as_deref() == Some(*id))
+                    .unwrap_or_else(|| panic!("{keys} starts {id}, which no module makes"));
+                assert_eq!(task.shortcut(), handyman_tasks::Keys::parse(keys).ok(), "{id}");
             }
         }
     }

@@ -144,6 +144,7 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
             store: &state.store,
             registry: &state.modules,
             machine: &ThisPc,
+            prompt: &handyman_module::Unseen,
         };
         let result = {
             // Low CPU and disk priority while scanning and deleting, so the PC stays quick.

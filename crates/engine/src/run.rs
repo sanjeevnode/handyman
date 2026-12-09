@@ -3,25 +3,32 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use handyman_module::{Change, ItemOutcome, NeverTouch, PlanItem, Registry, WorkContext};
+use handyman_module::{AppLists, Change, ItemOutcome, NeverTouch, PlanItem, Prompt, Registry, WorkContext};
 use handyman_safety::big_change;
 use handyman_store::{ActivityEntry, Outcome, RunRow, Sizes, Store, StoreError, TaskRow, Timestamp};
-use handyman_tasks::Recipe;
+use handyman_tasks::{Recipe, Step, Trigger};
 use serde::Serialize;
 
 use crate::{
-    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe,
-    unmet_condition,
+    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, app_lists, lock, modules_on, never_touch_rules,
+    plan_recipe, unmet_condition,
 };
 
 /// Activity lines are written in batches of this many, so a run that deletes thousands
 /// of files doesn't write to the database once per file.
 const BATCH: usize = 200;
 
-/// A request to run a task.
+/// The task id of a one-off action: no task has it, since ids start at 1.
+pub const ACTION: i64 = 0;
+
+/// A request to run a task, or one action on its own.
 #[derive(Debug, Clone)]
 pub struct RunRequest {
+    /// The task, or [`ACTION`] for a one-off action.
     pub task_id: i64,
+    /// A one-off action, such as Sleep from the quick menu, run as a task of one step
+    /// with no saved task behind it. It is logged under the action's name.
+    pub action: Option<Step>,
     pub started_by: StartedBy,
     /// A plan the user looked at in the preview and said yes to, less anything they
     /// unticked. The run acts on exactly these items and no others.
@@ -35,9 +42,54 @@ impl RunRequest {
         RunRequest {
             task_id,
             started_by,
+            action: None,
             approved: None,
             confirmed: false,
         }
+    }
+
+    /// One action on its own, such as a power button on the home screen.
+    pub fn action(step: Step, started_by: StartedBy) -> Self {
+        RunRequest {
+            action: Some(step),
+            ..RunRequest::new(ACTION, started_by)
+        }
+    }
+}
+
+/// What a run runs: a saved task, or one action on its own.
+struct Source {
+    task_id: Option<i64>,
+    name: String,
+    recipe: Recipe,
+}
+
+impl Source {
+    fn task(task: &TaskRow) -> Result<Source> {
+        Ok(Source {
+            task_id: Some(task.id),
+            name: task.name.clone(),
+            recipe: Recipe::from_json(&task.recipe)?,
+        })
+    }
+
+    fn action(step: &Step, registry: &Registry) -> Result<Source> {
+        let action = registry
+            .action(&step.kind)
+            .ok_or_else(|| handyman_module::StepError::Unknown(step.kind.clone()))?;
+        Ok(Source {
+            task_id: None,
+            name: action.name.to_string(),
+            recipe: Recipe {
+                format: handyman_tasks::FORMAT,
+                name: action.name.to_string(),
+                enabled: true,
+                when: vec![Trigger::Button],
+                conditions: Vec::new(),
+                steps: vec![step.clone()],
+                builtin: None,
+            },
+        })
     }
 }
 
@@ -64,23 +116,31 @@ pub struct Runner<'a> {
     pub store: &'a Mutex<Store>,
     pub registry: &'a Registry,
     pub machine: &'a dyn Machine,
+    /// The person watching the run, if anyone is. See [`handyman_module::Prompt`].
+    pub prompt: &'a dyn Prompt,
 }
 
 impl Runner<'_> {
     /// Runs one task. A problem before anything starts comes back as an `Err` when the
     /// user started the run (to show them); otherwise it is recorded as a failed run.
     pub fn run(&self, request: RunRequest, stop: &StopFlag) -> Result<RunResult> {
-        let task = lock(self.store)
-            .task(request.task_id)?
-            .ok_or(EngineError::NoTask(request.task_id))?;
+        let task = match &request.action {
+            Some(step) => Source::action(step, self.registry)?,
+            None => Source::task(
+                &lock(self.store)
+                    .task(request.task_id)?
+                    .ok_or(EngineError::NoTask(request.task_id))?,
+            )?,
+        };
         let by_user = request.started_by.by_the_user();
         // Read fresh for every run, so a path added to the list a moment ago counts.
         let never_touch = never_touch_rules(&lock(self.store))?;
-        match self.prepare(&task, &request, stop, &never_touch) {
+        let apps = app_lists(&lock(self.store))?;
+        match self.prepare(&task, &request, stop, &never_touch, &apps) {
             Ok(Prepared::Act(plan)) if request.started_by == StartedBy::NewFile && plan.item_count() == 0 => {
                 Ok(RunResult::Quiet)
             }
-            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch),
+            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch, &apps),
             Ok(Prepared::Skip(why)) => self.record(&task, request.started_by, Outcome::Skipped, &why),
             Ok(Prepared::Confirm(plan)) => Ok(RunResult::NeedsConfirm { plan }),
             Ok(Prepared::Preview(plan)) if by_user => Ok(RunResult::NeedsPreview { plan, run: None }),
@@ -109,12 +169,13 @@ impl Runner<'_> {
 
     fn prepare(
         &self,
-        task: &TaskRow,
+        task: &Source,
         request: &RunRequest,
         stop: &StopFlag,
         never_touch: &NeverTouch,
+        apps: &AppLists,
     ) -> Result<Prepared> {
-        let recipe = Recipe::from_json(&task.recipe)?;
+        let recipe = &task.recipe;
         if !request.started_by.by_the_user()
             && let Some(why) = unmet_condition(&recipe.conditions, self.machine)
         {
@@ -123,23 +184,26 @@ impl Runner<'_> {
 
         let on = modules_on(&lock(self.store), self.registry)?;
         let is_on = |id: &str| on.contains(&id);
-        let approved = request.approved.clone().filter(|plan| plan.task_id == Some(task.id));
+        let approved = request.approved.clone().filter(|plan| plan.task_id == task.task_id);
         let plan = match approved {
             Some(plan) => {
                 // Steps whose module was turned off since the preview don't run.
                 for step in &plan.steps {
                     self.registry.check_step(&step.step, is_on)?;
                 }
-                lock(self.store).approve_preview(task.id, Timestamp::now())?;
+                if let Some(id) = task.task_id {
+                    lock(self.store).approve_preview(id, Timestamp::now())?;
+                }
                 plan
             }
             None => plan_recipe(
                 self.registry,
-                Some(task.id),
-                &recipe,
+                task.task_id,
+                recipe,
                 is_on,
                 stop,
                 never_touch,
+                apps,
                 Timestamp::now(),
             )?,
         };
@@ -151,7 +215,10 @@ impl Runner<'_> {
         // Recycle Bin for the user's own files and the activity log keep runs safe. The
         // one exception is the big-change check: much more than usual waits for a look.
         if plan.needs_preview() && request.approved.is_none() {
-            let last_time = lock(self.store).last_changed_bytes(task.id)?;
+            let last_time = match task.task_id {
+                Some(id) => lock(self.store).last_changed_bytes(id)?,
+                None => None,
+            };
             // Moves are left out: nothing is removed, and each can be undone.
             if let Some(warning) = big_change(plan.removed_bytes(), last_time) {
                 let mut plan = plan;
@@ -163,24 +230,25 @@ impl Runner<'_> {
     }
 
     /// Records a run that changed nothing.
-    fn record(&self, task: &TaskRow, started_by: StartedBy, outcome: Outcome, summary: &str) -> Result<RunResult> {
+    fn record(&self, task: &Source, started_by: StartedBy, outcome: Outcome, summary: &str) -> Result<RunResult> {
         let store = lock(self.store);
         let now = Timestamp::now();
-        let id = store.start_run(Some(task.id), &task.name, started_by.as_str(), now)?;
+        let id = store.start_run(task.task_id, &task.name, started_by.as_str(), now)?;
         store.finish_run(id, outcome, now, Sizes::default(), summary)?;
-        let run = store.run(id)?.ok_or(EngineError::NoTask(task.id))?;
+        let run = store.run(id)?.ok_or(EngineError::NoRun(id))?;
         Ok(RunResult::Recorded { run })
     }
 
     fn act(
         &self,
-        task: &TaskRow,
+        task: &Source,
         started_by: StartedBy,
         plan: &TaskPlan,
         stop: &StopFlag,
         never_touch: &NeverTouch,
+        apps: &AppLists,
     ) -> Result<RunResult> {
-        let run_id = lock(self.store).start_run(Some(task.id), &task.name, started_by.as_str(), Timestamp::now())?;
+        let run_id = lock(self.store).start_run(task.task_id, &task.name, started_by.as_str(), Timestamp::now())?;
         let mut log = Log::new(self.store, run_id);
         for step in &plan.steps {
             for skipped in &step.plan.skipped {
@@ -215,6 +283,8 @@ impl Runner<'_> {
                 conditions: &[],
                 never_touch,
                 now: Timestamp::now(),
+                apps,
+                prompt: self.prompt,
             };
             let result = module.act(&planned.step, items, &cx, &mut |index, item_outcome| {
                 if let Some(item) = items.get(index) {
@@ -222,6 +292,17 @@ impl Runner<'_> {
                 }
             });
             if let Err(message) = result {
+                if planned.may_fail {
+                    // Such as Clear Temp folder before a shut down: logged, and the run goes on.
+                    log.failed += 1;
+                    log.push(ActivityEntry {
+                        kind: "failed".into(),
+                        path: None,
+                        detail: Some(format!("{} didn't finish: {message}", planned.name)),
+                        bytes: None,
+                    });
+                    continue;
+                }
                 outcome = Outcome::Failed;
                 failure = Some(message);
                 break;
@@ -243,7 +324,7 @@ impl Runner<'_> {
         }
         let store = lock(self.store);
         store.finish_run(run_id, outcome, Timestamp::now(), sizes, &summary)?;
-        let run = store.run(run_id)?.ok_or(EngineError::NoTask(task.id))?;
+        let run = store.run(run_id)?.ok_or(EngineError::NoRun(run_id))?;
         Ok(RunResult::Recorded { run })
     }
 }
@@ -431,6 +512,7 @@ mod tests {
             store,
             registry,
             machine,
+            prompt: &handyman_module::Unseen,
         }
     }
 
@@ -474,6 +556,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &never_touch,
+            &AppLists::default(),
             now(),
         )
         .unwrap();
@@ -635,6 +718,38 @@ mod tests {
         };
         let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
         assert_eq!(run.summary.as_deref(), Some("Done"));
+    }
+
+    #[test]
+    fn a_one_off_action_runs_and_is_logged_under_its_name() {
+        let (store, registry, _dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let runner = runner(&store, &registry, &machine);
+        let shut_down = || {
+            RunRequest::action(
+                serde_json::from_str(r#"{"type":"fakeShutDown"}"#).unwrap(),
+                StartedBy::Button,
+            )
+        };
+
+        let asked = runner.run(shut_down(), &StopFlag::new()).unwrap();
+        let RunResult::NeedsConfirm { plan } = asked else {
+            panic!("a shut down needs a yes: {asked:?}")
+        };
+        assert_eq!(plan.task_id, None);
+        let request = RunRequest {
+            confirmed: true,
+            ..shut_down()
+        };
+        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+        assert_eq!((run.task_id, run.task_name.as_deref()), (None, Some("Shut down")));
+        assert_eq!(run.summary.as_deref(), Some("Done"));
+
+        let unknown = RunRequest::action(Step::new("fly"), StartedBy::Button);
+        assert!(matches!(
+            runner.run(unknown, &StopFlag::new()),
+            Err(EngineError::Step(_))
+        ));
     }
 
     #[test]

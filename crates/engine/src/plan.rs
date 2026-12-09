@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use handyman_module::{Guard, NeverTouch, Registry, SkippedItem, StepError, StepPlan, StopFlag, WorkContext};
+use handyman_module::{AppLists, Guard, NeverTouch, Registry, SkippedItem, StepError, StepPlan, StopFlag, WorkContext};
 use handyman_store::Timestamp;
 use handyman_tasks::{Recipe, Step};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,12 @@ pub struct PlannedStep {
     /// The action's name, such as "Clear Temp files".
     pub name: String,
     pub guard: Guard,
+    /// Runs first for the step after it, such as Clear Temp folder before a shut down.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead_in: bool,
+    /// A lead-in that may fail without stopping the run: it is logged, and the run goes on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub may_fail: bool,
     #[serde(flatten)]
     pub plan: StepPlan,
 }
@@ -75,11 +81,12 @@ impl TaskPlan {
         self.steps.iter().map(|step| step.plan.removed_bytes()).sum()
     }
 
-    /// It deletes or moves something, so the user sees it first.
+    /// It deletes or moves something, so the user sees it first. A lead-in, such as
+    /// "Clear Temp folder" before a shut down, never holds a run back for a look.
     pub fn needs_preview(&self) -> bool {
         self.steps
             .iter()
-            .any(|step| step.guard == Guard::Preview && !step.plan.items.is_empty())
+            .any(|step| !step.lead_in && step.guard == Guard::Preview && !step.plan.items.is_empty())
     }
 
     /// It ends the user's work (shut down, close everything), so it needs a yes first.
@@ -108,6 +115,7 @@ impl TaskPlan {
 }
 
 /// Plans every step of a recipe. Changes nothing.
+#[allow(clippy::too_many_arguments)] // Each is a separate input the plan needs.
 pub fn plan_recipe(
     registry: &Registry,
     task_id: Option<i64>,
@@ -115,6 +123,7 @@ pub fn plan_recipe(
     is_on: impl Fn(&str) -> bool,
     stop: &StopFlag,
     never_touch: &NeverTouch,
+    apps: &AppLists,
     now: Timestamp,
 ) -> Result<TaskPlan> {
     registry.check_recipe(recipe, &is_on)?;
@@ -123,22 +132,28 @@ pub fn plan_recipe(
         conditions: &recipe.conditions,
         never_touch,
         now,
+        apps,
+        prompt: &handyman_module::Unseen,
     };
     let mut steps = Vec::with_capacity(recipe.steps.len());
-    for step in &recipe.steps {
+    for (index, step) in recipe.steps.iter().enumerate() {
         let unknown = || StepError::Unknown(step.kind.clone());
         let module = registry.owner_of(&step.kind).ok_or_else(unknown)?;
-        let action = registry.action(&step.kind).ok_or_else(unknown)?;
-        let plan = module.plan(step, &cx).map_err(EngineError::Plan)?;
+        for lead in module.lead_ins(step) {
+            let earlier = recipe.steps[..index].iter().any(|before| before.kind == lead.step.kind);
+            // A lead-in whose module is off is left out; any other problem is a bug.
+            if earlier || registry.check_step(&lead.step, &is_on).is_err() {
+                continue;
+            }
+            steps.push(plan_step(registry, &lead.step, &cx, true, !lead.must_finish)?);
+            if stop.is_stopped() {
+                return Err(EngineError::Stopped);
+            }
+        }
+        steps.push(plan_step(registry, step, &cx, false, false)?);
         if stop.is_stopped() {
             return Err(EngineError::Stopped);
         }
-        steps.push(PlannedStep {
-            step: step.clone(),
-            name: action.name.to_string(),
-            guard: action.guard,
-            plan,
-        });
     }
     Ok(TaskPlan {
         task_id,
@@ -146,6 +161,38 @@ pub fn plan_recipe(
         made_at: now,
         steps,
         warning: None,
+    })
+}
+
+fn plan_step(
+    registry: &Registry,
+    step: &Step,
+    cx: &WorkContext<'_>,
+    lead_in: bool,
+    may_fail: bool,
+) -> Result<PlannedStep> {
+    let unknown = || StepError::Unknown(step.kind.clone());
+    let module = registry.owner_of(&step.kind).ok_or_else(unknown)?;
+    let action = registry.action(&step.kind).ok_or_else(unknown)?;
+    let plan = match module.plan(step, cx) {
+        Ok(plan) => plan,
+        // A lead-in that may fail doesn't stop the run: it is logged and left out.
+        Err(error) if may_fail => StepPlan {
+            skipped: vec![SkippedItem {
+                path: None,
+                why: format!("{} didn't run: {error}", action.name),
+            }],
+            ..StepPlan::default()
+        },
+        Err(error) => return Err(EngineError::Plan(error)),
+    };
+    Ok(PlannedStep {
+        step: step.clone(),
+        name: action.name.to_string(),
+        guard: action.guard,
+        lead_in,
+        may_fail,
+        plan,
     })
 }
 
@@ -186,6 +233,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &NeverTouch::empty(),
+            &AppLists::default(),
             now(),
         )
         .unwrap();
@@ -193,6 +241,60 @@ mod tests {
         assert!(plan.needs_preview());
         assert!(!plan.needs_confirm());
         assert!(files.iter().all(|file| file.exists()));
+    }
+
+    fn plan_shut_down(recipe: &Recipe, is_on: impl Fn(&str) -> bool) -> TaskPlan {
+        let (_store, registry, _dir) = setup();
+        plan_recipe(
+            &registry,
+            None,
+            recipe,
+            is_on,
+            &StopFlag::new(),
+            &NeverTouch::empty(),
+            &AppLists::default(),
+            now(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_lead_in_runs_first_and_never_holds_the_run_for_a_look() {
+        let dir = tempfile::tempdir().unwrap();
+        make_files(dir.path(), &[("a.tmp", 10)]);
+        let plan = plan_shut_down(&shut_down_recipe(&dir.path().display().to_string()), |_| true);
+        let kinds: Vec<(&str, bool, bool)> = plan
+            .steps
+            .iter()
+            .map(|step| (step.step.kind.as_str(), step.lead_in, step.may_fail))
+            .collect();
+        assert_eq!(kinds, [("deleteFiles", true, true), ("fakeShutDown", false, false)]);
+        assert_eq!(plan.item_count(), 2);
+        assert!(!plan.needs_preview());
+        assert!(plan.needs_confirm());
+    }
+
+    #[test]
+    fn a_lead_in_that_may_fail_is_logged_and_the_run_goes_on() {
+        let plan = plan_shut_down(&shut_down_recipe("/no/such/folder"), |_| true);
+        assert_eq!(plan.steps.len(), 2);
+        let why = &plan.steps[0].plan.skipped[0].why;
+        assert!(why.starts_with("Delete files didn't run: "), "{why}");
+        assert_eq!(plan.steps[1].plan.items.len(), 1);
+    }
+
+    #[test]
+    fn a_lead_in_is_left_out_when_its_module_is_off_or_the_task_already_has_it() {
+        let off = plan_shut_down(&shut_down_recipe("/no/such/folder"), |id| id != "files");
+        assert_eq!(off.steps.len(), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut both = delete_files_recipe(&dir.path().display().to_string());
+        both.steps.extend(shut_down_recipe("/no/such/folder").steps);
+        let plan = plan_shut_down(&both, |_| true);
+        let kinds: Vec<&str> = plan.steps.iter().map(|step| step.step.kind.as_str()).collect();
+        assert_eq!(kinds, ["deleteFiles", "fakeShutDown"]);
+        assert!(plan.steps.iter().all(|step| !step.lead_in));
     }
 
     #[test]
@@ -207,6 +309,7 @@ mod tests {
             |_| true,
             &StopFlag::new(),
             &NeverTouch::empty(),
+            &AppLists::default(),
             now(),
         )
         .unwrap();
@@ -226,6 +329,7 @@ mod tests {
             |id| id != "files",
             &StopFlag::new(),
             &NeverTouch::empty(),
+            &AppLists::default(),
             now(),
         );
         assert!(matches!(result, Err(EngineError::Step(StepError::ModuleOff { .. }))));

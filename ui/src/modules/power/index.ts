@@ -25,13 +25,18 @@ export const power: UiModule = {
     sleep: { fields: [], phrase: () => 'put the PC to sleep' },
     hibernate: { fields: [], phrase: () => 'hibernate' },
     lock: { fields: [], phrase: () => 'lock the PC' },
-    closeEverything: { fields: [], phrase: () => 'close everything' },
-    shutdownTimer: {
-      fields: [{ key: 'minutes', type: 'number', label: 'Shut down after', suffix: 'minutes', min: 1, max: 1440, default: 60 }],
-      phrase: (s) => `shut down after ${typeof s.minutes === 'number' ? s.minutes : 60} minutes`,
+    closeEverything: {
+      fields: [
+        { key: 'wsl', type: 'toggle', label: 'Shut down WSL', default: true },
+        { key: 'docker', type: 'toggle', label: 'Stop Docker Desktop', default: true },
+        { key: 'gradle', type: 'toggle', label: 'Stop Gradle and Kotlin daemons', default: true },
+        { key: 'vpns', type: 'toggle', label: 'Disconnect VPNs, last', default: true },
+      ],
+      phrase: () => 'close everything',
+      detail: (s) => (s.vpns === false ? 'Apps and tools, VPNs stay on' : 'Apps, tools, then VPNs'),
     },
     closeApps: {
-      fields: [{ key: 'apps', type: 'lines', label: 'Apps to close, one per line', placeholder: 'Teams' }],
+      fields: [{ key: 'apps', type: 'lines', label: 'Apps to close, one per line', placeholder: 'slack.exe', suggest: true }],
       phrase: (s) => {
         const apps = Array.isArray(s.apps) ? (s.apps as string[]) : [];
         return apps.length ? `close ${apps.join(', ')}` : 'close the apps you list';

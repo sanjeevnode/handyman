@@ -47,7 +47,69 @@ pub struct WorkContext<'a> {
     pub never_touch: &'a NeverTouch,
     /// The time the work counts from, as in "older than 30 days".
     pub now: Timestamp,
+    /// The user's app lists: what Close everything never closes, and what else it closes.
+    pub apps: &'a AppLists,
+    /// The person at the PC, when they are watching the run: the confirmation box shows
+    /// progress and asks about apps that won't close. [`Unseen`] when nobody is.
+    pub prompt: &'a dyn Prompt,
 }
+
+/// The user's app lists, from Settings. Program names, such as "slack.exe".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppLists {
+    /// Apps Close everything never closes.
+    #[serde(default)]
+    pub never_close: Vec<String>,
+    /// Background programs Close everything closes too, such as chat apps or game launchers.
+    #[serde(default)]
+    pub also_close: Vec<String>,
+}
+
+impl AppLists {
+    /// Empty lists, for work that doesn't close apps.
+    pub fn none() -> &'static AppLists {
+        static NONE: AppLists = AppLists {
+            never_close: Vec::new(),
+            also_close: Vec::new(),
+        };
+        &NONE
+    }
+}
+
+/// What to do about apps that didn't close when asked, usually because of a "Save
+/// changes?" box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stuck {
+    /// Give them longer, then ask again.
+    Wait,
+    /// End them now. Unsaved work in them is lost.
+    ForceClose,
+    /// Stop here: leave them open and don't go on, so a shut down doesn't happen either.
+    Cancel,
+    /// Leave them open and go on. What happens when nobody is there to answer.
+    Leave,
+}
+
+/// The person watching a run, if anyone is.
+pub trait Prompt: Send + Sync {
+    /// What the run is doing now, such as "Closing apps…".
+    fn progress(&self, what: &str) {
+        let _ = what;
+    }
+
+    /// Asks what to do about apps that didn't close, by name. Blocks until answered.
+    fn stuck(&self, apps: &[String]) -> Stuck {
+        let _ = apps;
+        Stuck::Leave
+    }
+}
+
+/// Nobody is watching: no progress, and apps that won't close are left open.
+pub struct Unseen;
+
+impl Prompt for Unseen {}
 
 /// What will happen to an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
