@@ -13,15 +13,19 @@
 ; An upgrade keeps the icons. Tauri's installer passes /UPDATE for an update, and when it
 ; uninstalls the old version first, it runs that uninstaller in place, from Handyman's
 ; folder ($EXEDIR is $INSTDIR). A real uninstall, from Windows Settings or the
-; uninstaller itself, runs from a copy in the Temp folder.
+; uninstaller itself, runs from a copy in the Temp folder. Run in place, the icons go
+; only with the application data: the database is the only record of them, and an icon
+; left without one would never be deleted.
 
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
-  ${AndIf} $EXEDIR != $INSTDIR
   ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-    InitPluginsDir
-    CopyFiles /SILENT "$INSTDIR\${MAINBINARYNAME}.exe" "$PLUGINSDIR\handyman-icons.exe"
-    ExecWait '"$PLUGINSDIR\handyman-icons.exe" --list-icons "$PLUGINSDIR\handyman-icons.json"'
+    ${If} $EXEDIR != $INSTDIR
+    ${OrIf} $DeleteAppDataCheckboxState = 1
+      InitPluginsDir
+      CopyFiles /SILENT "$INSTDIR\${MAINBINARYNAME}.exe" "$PLUGINSDIR\handyman-icons.exe"
+      ExecWait '"$PLUGINSDIR\handyman-icons.exe" --list-icons "$PLUGINSDIR\handyman-icons.json"'
+    ${EndIf}
   ${EndIf}
 !macroend
 
