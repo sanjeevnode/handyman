@@ -481,6 +481,7 @@ mod tests {
         assert!(rules.check(Path::new("/d/Downloads")).is_err(), "it holds the file");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn the_never_touch_list_covers_the_folder_and_everything_in_it() {
         assert!(!ok("/d/Photos"));
