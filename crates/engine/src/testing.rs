@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use handyman_module::{
-    ActionInfo, Change, Guard, ItemOutcome, Module, ModuleInfo, PlanContext, PlanItem, Registry, StepPlan, StopFlag,
-    settings,
+    ActionInfo, Change, Guard, ItemOutcome, Module, ModuleInfo, PlanItem, Registry, StepPlan, WorkContext, settings,
 };
 use handyman_store::{Store, Timestamp};
 use handyman_tasks::{Recipe, Step, Trigger};
@@ -53,6 +52,9 @@ struct Files;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Folder {
     folder: PathBuf,
+    /// Each byte counts as this many, so tests can pretend files are huge.
+    #[serde(default)]
+    scale: Option<u64>,
 }
 
 impl Module for Files {
@@ -72,28 +74,40 @@ impl Module for Files {
     fn check_step(&self, step: &Step) -> Result<(), String> {
         settings::<Folder>(step).map(|_| ())
     }
-    fn plan(&self, step: &Step, _cx: &PlanContext<'_>) -> Result<StepPlan, String> {
-        let folder = settings::<Folder>(step)?.folder;
+    fn plan(&self, step: &Step, cx: &WorkContext<'_>) -> Result<StepPlan, String> {
+        let Folder { folder, scale } = settings::<Folder>(step)?;
+        let mut skipped = Vec::new();
         let mut items: Vec<PlanItem> = std::fs::read_dir(&folder)
             .map_err(|error| error.to_string())?
             .filter_map(|entry| entry.ok())
             .filter_map(|entry| {
-                let bytes = entry.metadata().ok()?.len();
+                let bytes = entry.metadata().ok()?.len() * scale.unwrap_or(1);
+                if let Err(why) = cx.never_touch.check(&entry.path()) {
+                    skipped.push(handyman_module::SkippedItem {
+                        path: Some(entry.path()),
+                        why,
+                    });
+                    return None;
+                }
                 Some(PlanItem::path(Change::DeleteForever, entry.path(), "files", bytes))
             })
             .collect();
         items.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(StepPlan { items, skipped: vec![] })
+        Ok(StepPlan {
+            items,
+            skipped,
+            warning: None,
+        })
     }
     fn act(
         &self,
         _step: &Step,
         items: &[PlanItem],
-        stop: &StopFlag,
+        cx: &WorkContext<'_>,
         report: &mut dyn FnMut(usize, ItemOutcome),
     ) -> Result<(), String> {
         for (index, item) in items.iter().enumerate() {
-            if stop.is_stopped() {
+            if cx.stop.is_stopped() {
                 break;
             }
             let path = item.path.as_ref().expect("file items have paths");
@@ -102,7 +116,7 @@ impl Module for Files {
                 Err(error) => report(index, ItemOutcome::Failed(error.to_string())),
             }
             if STOP_AFTER_ONE.with(Cell::get) {
-                stop.stop();
+                cx.stop.stop();
             }
         }
         Ok(())
@@ -129,7 +143,7 @@ impl Module for Power {
     fn check_step(&self, _step: &Step) -> Result<(), String> {
         Ok(())
     }
-    fn plan(&self, _step: &Step, _cx: &PlanContext<'_>) -> Result<StepPlan, String> {
+    fn plan(&self, _step: &Step, _cx: &WorkContext<'_>) -> Result<StepPlan, String> {
         let item = PlanItem {
             change: Change::Power,
             path: None,
@@ -141,14 +155,14 @@ impl Module for Power {
         };
         Ok(StepPlan {
             items: vec![item],
-            skipped: vec![],
+            ..StepPlan::default()
         })
     }
     fn act(
         &self,
         _: &Step,
         _: &[PlanItem],
-        _: &StopFlag,
+        _: &WorkContext<'_>,
         report: &mut dyn FnMut(usize, ItemOutcome),
     ) -> Result<(), String> {
         report(0, ItemOutcome::Done { freed: 0 });

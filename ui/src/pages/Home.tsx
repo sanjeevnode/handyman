@@ -21,7 +21,11 @@ const STEPS = [
     done: true,
     text: 'Tasks: make one in Tasks with a When, an If and a Do. Schedules, startup, catch-up after the PC was off, Stop, previews and the activity log all work.',
   },
-  { done: false, text: "Next: the first real actions, clearing Temp and emptying the Recycle Bin. Until then a task's steps say which phase builds them." },
+  {
+    done: true,
+    text: 'Cleaning: clear the Temp folder, empty the Recycle Bin, and send old screenshots and old Downloads to the Recycle Bin. Every safety rule applies, and you can add folders to a never-touch list in Settings.',
+  },
+  { done: false, text: 'Next: developer cleaning, which clears build folders in projects you haven\'t touched for a while.' },
 ];
 
 export function Home() {
@@ -36,7 +40,7 @@ export function Home() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
         <h1 className="m-0 font-display text-title">{greeting()}</h1>
-        <p className="m-0 text-muted">The task engine is in. The cleaning actions come next.</p>
+        <p className="m-0 text-muted">Cleaning works now. Developer cleaning comes next.</p>
       </header>
 
       <Card className="flex flex-col gap-3 p-4">

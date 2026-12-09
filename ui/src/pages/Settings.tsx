@@ -1,9 +1,14 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { api, errorText } from '@/lib/api';
 import { useModules, type ModuleState } from '@/lib/modules';
+import { notBuiltYet } from '@/modules';
 import { getAppInfo, inApp } from '@/lib/tauri';
 
 export function Settings() {
@@ -50,6 +55,8 @@ export function Settings() {
         {problem && <p className="m-0 px-4 pb-3 text-caption text-danger-text">{problem}</p>}
       </Card>
 
+      <NeverTouchCard />
+
       <ModulesCard />
 
       <Card className="flex flex-col gap-1 p-4">
@@ -60,6 +67,69 @@ export function Settings() {
         <span className="text-caption text-muted">One database file, handyman.db. Nothing leaves this PC.</span>
       </Card>
     </div>
+  );
+}
+
+/** Folders and files Handyman never deletes or moves, on top of Windows' own folders. */
+function NeverTouchCard() {
+  const [list, setList] = useState<string[] | null>(null);
+  const [path, setPath] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.neverTouch.list().then(setList, (error) => setProblem(errorText(error)));
+  }, []);
+
+  async function change(work: Promise<string[]>) {
+    setProblem(null);
+    try {
+      setList(await work);
+      setPath('');
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-col gap-0.5 border-b border-line px-4 py-3">
+        <h2 className="m-0 text-subtitle">Never touch</h2>
+        <span className="text-caption text-muted">
+          No task deletes or moves anything listed here, or anything inside a listed folder. Windows' own folders, Program Files and your user folder
+          itself are always protected.
+        </span>
+      </div>
+      {list?.length === 0 && <p className="m-0 border-b border-line px-4 py-2.5 text-caption text-muted">Nothing added yet.</p>}
+      {list?.map((item) => (
+        <div key={item} className="flex items-center gap-3 border-b border-line px-4 py-2">
+          <span data-selectable className="min-w-0 flex-1 truncate font-mono text-code" title={item}>
+            {item}
+          </span>
+          <Button size="sm" variant="quiet" aria-label={`Take ${item} off the list`} onClick={() => void change(api.neverTouch.remove(item))}>
+            <X className="size-4" /> Remove
+          </Button>
+        </div>
+      ))}
+      <form
+        className="flex items-center gap-2 px-4 py-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (path.trim()) void change(api.neverTouch.add(path.trim()));
+        }}
+      >
+        <Input
+          className="flex-1 font-mono"
+          placeholder="D:\Photos"
+          aria-label="Folder or file to never touch"
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
+        />
+        <Button type="submit" disabled={!path.trim()}>
+          Add
+        </Button>
+      </form>
+      {problem && <p className="m-0 px-4 pb-3 text-caption text-danger-text">{problem}</p>}
+    </Card>
   );
 }
 
@@ -100,5 +170,5 @@ function describe(module: ModuleState) {
     module.actions.length === 0
       ? 'Adds a screen or a service, no task actions'
       : `${v1} task action${v1 === 1 ? '' : 's'}${later ? `, ${later} more in v1.1` : ''}`;
-  return `${what} · works from phase ${module.phase}`;
+  return what + notBuiltYet(module.phase);
 }

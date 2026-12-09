@@ -2,13 +2,15 @@
 
 use std::sync::Mutex;
 
-use handyman_module::{Change, ItemOutcome, PlanItem, Registry};
-use handyman_store::{ActivityEntry, Outcome, RunRow, Store, StoreError, TaskRow, Timestamp};
+use handyman_module::{Change, ItemOutcome, NeverTouch, PlanItem, Registry, WorkContext};
+use handyman_safety::big_change;
+use handyman_store::{ActivityEntry, Outcome, RunRow, Sizes, Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::Recipe;
 use serde::Serialize;
 
 use crate::{
-    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, lock, modules_on, plan_recipe, unmet_condition,
+    EngineError, Machine, Result, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe,
+    unmet_condition,
 };
 
 /// Activity lines are written in batches of this many, so a run that deletes thousands
@@ -67,14 +69,20 @@ impl Runner<'_> {
             .task(request.task_id)?
             .ok_or(EngineError::NoTask(request.task_id))?;
         let by_user = request.started_by.by_the_user();
-        match self.prepare(&task, &request, stop) {
-            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop),
+        // Read fresh for every run, so a path added to the list a moment ago counts.
+        let never_touch = never_touch_rules(&lock(self.store))?;
+        match self.prepare(&task, &request, stop, &never_touch) {
+            Ok(Prepared::Act(plan)) => self.act(&task, request.started_by, &plan, stop, &never_touch),
             Ok(Prepared::Skip(why)) => self.record(&task, request.started_by, Outcome::Skipped, &why),
             Ok(Prepared::Confirm(plan)) => Ok(RunResult::NeedsConfirm { plan }),
             Ok(Prepared::Preview(plan)) if by_user => Ok(RunResult::NeedsPreview { plan, run: None }),
             Ok(Prepared::Preview(plan)) => {
-                let why = "Waiting for you to look at the preview. Nothing was changed.";
-                let RunResult::Recorded { run } = self.record(&task, request.started_by, Outcome::Skipped, why)? else {
+                let why = match &plan.warning {
+                    Some(warning) => format!("Waiting for you: {warning} Nothing was changed."),
+                    None => "Waiting for you to look at the preview. Nothing was changed.".into(),
+                };
+                let RunResult::Recorded { run } = self.record(&task, request.started_by, Outcome::Skipped, &why)?
+                else {
                     unreachable!("record always returns Recorded")
                 };
                 Ok(RunResult::NeedsPreview { plan, run: Some(run) })
@@ -91,7 +99,13 @@ impl Runner<'_> {
         }
     }
 
-    fn prepare(&self, task: &TaskRow, request: &RunRequest, stop: &StopFlag) -> Result<Prepared> {
+    fn prepare(
+        &self,
+        task: &TaskRow,
+        request: &RunRequest,
+        stop: &StopFlag,
+        never_touch: &NeverTouch,
+    ) -> Result<Prepared> {
         let recipe = Recipe::from_json(&task.recipe)?;
         if !request.started_by.by_the_user()
             && let Some(why) = unmet_condition(&recipe.conditions, self.machine)
@@ -111,14 +125,32 @@ impl Runner<'_> {
                 lock(self.store).approve_preview(task.id, Timestamp::now())?;
                 plan
             }
-            None => plan_recipe(self.registry, Some(task.id), &recipe, is_on, stop, Timestamp::now())?,
+            None => plan_recipe(
+                self.registry,
+                Some(task.id),
+                &recipe,
+                is_on,
+                stop,
+                never_touch,
+                Timestamp::now(),
+            )?,
         };
 
         if plan.needs_confirm() && !request.confirmed {
             return Ok(Prepared::Confirm(plan));
         }
-        if plan.needs_preview() && task.preview_approved_at.is_none() && request.approved.is_none() {
-            return Ok(Prepared::Preview(plan));
+        if plan.needs_preview() && request.approved.is_none() {
+            if task.preview_approved_at.is_none() {
+                return Ok(Prepared::Preview(plan));
+            }
+            // The big-change check: much more than usual waits for a look, even when
+            // the task was approved before.
+            let last_time = lock(self.store).last_changed_bytes(task.id)?;
+            if let Some(warning) = big_change(plan.total_bytes(), last_time) {
+                let mut plan = plan;
+                plan.warning = Some(warning);
+                return Ok(Prepared::Preview(plan));
+            }
         }
         Ok(Prepared::Act(plan))
     }
@@ -128,12 +160,19 @@ impl Runner<'_> {
         let store = lock(self.store);
         let now = Timestamp::now();
         let id = store.start_run(Some(task.id), &task.name, started_by.as_str(), now)?;
-        store.finish_run(id, outcome, now, 0, summary)?;
+        store.finish_run(id, outcome, now, Sizes::default(), summary)?;
         let run = store.run(id)?.ok_or(EngineError::NoTask(task.id))?;
         Ok(RunResult::Recorded { run })
     }
 
-    fn act(&self, task: &TaskRow, started_by: StartedBy, plan: &TaskPlan, stop: &StopFlag) -> Result<RunResult> {
+    fn act(
+        &self,
+        task: &TaskRow,
+        started_by: StartedBy,
+        plan: &TaskPlan,
+        stop: &StopFlag,
+        never_touch: &NeverTouch,
+    ) -> Result<RunResult> {
         let run_id = lock(self.store).start_run(Some(task.id), &task.name, started_by.as_str(), Timestamp::now())?;
         let mut log = Log::new(self.store, run_id);
         for step in &plan.steps {
@@ -164,7 +203,13 @@ impl Runner<'_> {
                 break;
             };
             let items = &planned.plan.items;
-            let result = module.act(&planned.step, items, stop, &mut |index, item_outcome| {
+            let cx = WorkContext {
+                stop,
+                conditions: &[],
+                never_touch,
+                now: Timestamp::now(),
+            };
+            let result = module.act(&planned.step, items, &cx, &mut |index, item_outcome| {
                 if let Some(item) = items.get(index) {
                     log.item(item, item_outcome);
                 }
@@ -181,13 +226,16 @@ impl Runner<'_> {
         }
 
         let summary = log.summary(outcome, failure.as_deref());
-        let freed = log.freed;
+        let sizes = Sizes {
+            freed: log.freed,
+            changed: log.changed,
+        };
         log.flush();
         if let Some(error) = log.error.take() {
             return Err(error.into());
         }
         let store = lock(self.store);
-        store.finish_run(run_id, outcome, Timestamp::now(), freed, &summary)?;
+        store.finish_run(run_id, outcome, Timestamp::now(), sizes, &summary)?;
         let run = store.run(run_id)?.ok_or(EngineError::NoTask(task.id))?;
         Ok(RunResult::Recorded { run })
     }
@@ -207,6 +255,8 @@ struct Log<'a> {
     pending: Vec<ActivityEntry>,
     error: Option<StoreError>,
     freed: u64,
+    /// The size of everything deleted, recycled or moved.
+    changed: u64,
     done: Vec<(Change, usize)>,
     skipped: usize,
     failed: usize,
@@ -220,6 +270,7 @@ impl<'a> Log<'a> {
             pending: Vec::new(),
             error: None,
             freed: 0,
+            changed: 0,
             done: Vec::new(),
             skipped: 0,
             failed: 0,
@@ -230,7 +281,14 @@ impl<'a> Log<'a> {
         let path = item.path.as_ref().map(|path| path.display().to_string());
         let entry = match outcome {
             ItemOutcome::Done { freed } => {
+                // A permanent delete changed what it freed. Anything else (the Recycle
+                // Bin, a move) frees nothing but still changed the item's whole size.
+                let changed = match item.change {
+                    Change::DeleteForever => freed,
+                    _ => item.bytes,
+                };
                 self.freed += freed;
+                self.changed += changed;
                 match self.done.iter_mut().find(|(change, _)| *change == item.change) {
                     Some((_, count)) => *count += 1,
                     None => self.done.push((item.change, 1)),
@@ -243,7 +301,7 @@ impl<'a> Log<'a> {
                     kind: done_kind(item.change).into(),
                     path,
                     detail,
-                    bytes: Some(freed),
+                    bytes: Some(changed),
                 }
             }
             ItemOutcome::Skipped(why) => {
@@ -569,6 +627,84 @@ mod tests {
         };
         let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
         assert_eq!(run.summary.as_deref(), Some("Done"));
+    }
+
+    #[test]
+    fn a_much_bigger_run_than_usual_waits_even_when_approved() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let mut recipe = delete_files_recipe(&dir.path().display().to_string());
+        recipe.steps[0].params.insert("scale".into(), GB.into());
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        lock(&store).approve_preview(task.id, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+
+        // Usual: 1 "GB".
+        make_files(dir.path(), &[("a.tmp", 1)]);
+        let run = recorded(
+            runner
+                .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!((run.outcome, run.changed_bytes), (Some(Outcome::Done), GB));
+
+        // Then 6 "GB": more than 5 times last time.
+        make_files(dir.path(), &[("b.tmp", 6)]);
+        let result = runner
+            .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
+            .unwrap();
+        let RunResult::NeedsPreview { plan, run: Some(run) } = result else {
+            panic!("expected a logged wait, got {result:?}")
+        };
+        assert!(
+            plan.warning
+                .as_deref()
+                .unwrap()
+                .contains("much more than last time (1.0 GB)")
+        );
+        assert!(
+            run.summary
+                .unwrap()
+                .starts_with("Waiting for you: This run would remove 6.0 GB")
+        );
+        assert!(dir.path().join("b.tmp").exists());
+
+        // The user looks and says yes.
+        let request = RunRequest {
+            approved: Some(plan),
+            ..RunRequest::new(task.id, StartedBy::Button)
+        };
+        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+        assert_eq!(run.freed_bytes, 6 * GB);
+        assert!(!dir.path().join("b.tmp").exists());
+    }
+
+    #[test]
+    fn the_never_touch_list_counts_from_the_next_run() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10), ("keep.tmp", 10)]);
+        let task = save_task(
+            &lock(&store),
+            &registry,
+            None,
+            &delete_files_recipe(&dir.path().display().to_string()),
+            now(),
+        )
+        .unwrap();
+        lock(&store).approve_preview(task.id, now()).unwrap();
+        crate::add_never_touch(&lock(&store), &files[1]).unwrap();
+
+        let run = recorded(
+            runner(&store, &registry, &machine)
+                .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(run.summary.as_deref(), Some("Deleted 1 item, 1 skipped"));
+        assert!(files[1].exists());
+        let log = lock(&store).activity(run.id).unwrap();
+        assert_eq!(log[0].entry.detail.as_deref(), Some("On your never-touch list."));
     }
 
     #[test]

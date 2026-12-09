@@ -13,7 +13,7 @@ import { useNav } from '@/lib/nav';
 import { actionsByKind } from '@/lib/owners';
 import { WEEKDAYS, type Condition, type Recipe, type Schedule, type Step, type Trigger } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { actionUi, type Field } from '@/modules';
+import { actionUi, notBuiltYet, type Field } from '@/modules';
 
 const blank = (): Recipe => ({ format: 1, name: '', enabled: true, when: [{ type: 'button' }], if: [], do: [] });
 const DEFAULT_SCHEDULE: Schedule = { repeat: 'weekly', days: ['sun'], time: '21:00', catchUp: true };
@@ -430,7 +430,7 @@ function StepCard({ step, action, onChange, onRemove }: { step: Step; action?: A
           <span className="text-caption text-muted">
             {action ? action.module.name : 'No module offers this action'}
             {action && !action.module.on && ' · turned off in Settings, so this task won’t run'}
-            {action?.module.phase && action.module.phase > 1 ? ` · works from phase ${action.module.phase}` : ''}
+            {action && notBuiltYet(action.module.phase)}
           </span>
         </div>
         <Button size="sm" variant="quiet" aria-label={`Remove ${action?.name ?? step.type}`} onClick={onRemove}>

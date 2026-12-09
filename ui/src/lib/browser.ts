@@ -94,6 +94,14 @@ const recipes: Recipe[] = [
   },
   {
     format: 1,
+    name: 'Clear old screenshots',
+    enabled: true,
+    when: [{ type: 'schedule', repeat: 'weekly', days: ['sat'], time: '10:00', catchUp: true }],
+    if: [],
+    do: [{ type: 'clearOldScreenshots', olderThanDays: 30 }],
+  },
+  {
+    format: 1,
     name: 'Shut down at night',
     enabled: false,
     when: [{ type: 'schedule', repeat: 'weekly', days: ['mon', 'tue', 'wed', 'thu', 'fri'], time: '23:30', catchUp: false }],
@@ -121,8 +129,12 @@ let nextRun = 1;
 const runs: RunRow[] = [];
 const activity: ActivityRow[] = [];
 
-function record(task: TaskView, run: Omit<RunRow, 'id' | 'taskId' | 'taskName'>, lines: Omit<ActivityRow, 'id' | 'runId'>[] = []) {
-  const row: RunRow = { id: nextRun++, taskId: task.id, taskName: task.name, ...run };
+function record(
+  task: TaskView,
+  run: Omit<RunRow, 'id' | 'taskId' | 'taskName' | 'changedBytes'> & { changedBytes?: number },
+  lines: Omit<ActivityRow, 'id' | 'runId'>[] = [],
+) {
+  const row: RunRow = { id: nextRun++, taskId: task.id, taskName: task.name, changedBytes: run.freedBytes, ...run };
   runs.unshift(row);
   lines.forEach((line, i) => activity.push({ id: activity.length + i + 1, runId: row.id, ...line }));
   task.lastRun = row;
@@ -151,9 +163,61 @@ export function subscribe(callback: () => void) {
 }
 const changed = () => listeners.forEach((callback) => callback());
 
+const TEMP = 'C:\\Users\\you\\AppData\\Local\\Temp';
+const SHOTS = 'C:\\Users\\you\\OneDrive\\Pictures\\Screenshots';
+
 function samplePlan(task: TaskView): TaskPlan {
   const step = task.recipe!.do[0];
   const action = MODULES.flatMap((m) => m.actions).find((a) => a.kind === step.type);
+  const base = { taskId: task.id, taskName: task.name, madeAt: new Date().toISOString() };
+  const planned = { step, name: action?.name ?? step.type, guard: action?.guard ?? 'preview' } as const;
+  if (step.type === 'clearTemp') {
+    const found: [string, number, number][] = [
+      ['setup-4471', 412 * MB, 6],
+      ['npm-cache-tmp', 96 * MB, 3],
+      ['chrome_installer.log', 2 * MB, 9],
+      ['vs_setup_bootstrapper_202611.json', 41_000, 22],
+    ];
+    return {
+      ...base,
+      steps: [
+        {
+          ...planned,
+          items: found.map(([name, bytes, days]) => ({
+            change: 'deleteForever',
+            path: `${TEMP}\\${name}`,
+            to: null,
+            group: 'Temp folder',
+            bytes,
+            modified: hoursAgo(days * 24),
+            detail: null,
+          })),
+          skipped: [{ path: `${TEMP}\\OneDriveLogs`, why: "Holds OneDrive files that aren't on this PC." }],
+        },
+      ],
+    };
+  }
+  if (step.type === 'clearOldScreenshots') {
+    return {
+      ...base,
+      steps: [
+        {
+          ...planned,
+          warning: `${SHOTS} is in OneDrive. Anything sent to the Recycle Bin from there is deleted from OneDrive on your other devices too.`,
+          items: [41, 38, 35, 33].map((days, i) => ({
+            change: 'toRecycleBin',
+            path: `${SHOTS}\\Screenshot 2026-11-0${i + 1} 10150${i}.png`,
+            to: null,
+            group: 'Screenshots',
+            bytes: (1.4 + i * 0.3) * MB,
+            modified: hoursAgo(days * 24),
+            detail: null,
+          })),
+          skipped: [],
+        },
+      ],
+    };
+  }
   const folders: [string, string, number, number][] = [
     ['D:\\Projects\\shop-app', 'node_modules', 1.42, 41],
     ['D:\\Work\\billing-api', 'target', 1.18, 30],
@@ -165,14 +229,10 @@ function samplePlan(task: TaskView): TaskPlan {
     ['D:\\Work\\reports', 'build', 0.27, 16],
   ];
   return {
-    taskId: task.id,
-    taskName: task.name,
-    madeAt: new Date().toISOString(),
+    ...base,
     steps: [
       {
-        step,
-        name: action?.name ?? step.type,
-        guard: action?.guard ?? 'preview',
+        ...planned,
         items: folders.map(([folder, group, gb, days]) => ({
           change: 'deleteForever',
           path: `${folder}\\${group}`,
@@ -192,6 +252,7 @@ function samplePlan(task: TaskView): TaskPlan {
 }
 
 const previews = new Map<number, TaskPlan>();
+const neverTouch: string[] = ['D:\\Photos'];
 const find = (id: number) => {
   const task = tasks.find((t) => t.id === id);
   if (!task) throw 'That task no longer exists.';
@@ -255,14 +316,23 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           return { result: 'needsPreview', plan, run: null } satisfies RunResult;
         }
         const items = plan.steps.flatMap((s) => s.items).filter((item) => !approve?.keep.includes(item.path ?? ''));
-        const freed = items.reduce((sum, item) => sum + item.bytes, 0);
+        const changedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
+        const recycled = items.some((item) => item.change === 'toRecycleBin');
         task.previewApproved = true;
         previews.delete(id);
         const now = new Date().toISOString();
         const run = record(
           task,
-          { startedBy: 'button', startedAt: now, finishedAt: now, outcome: 'done', freedBytes: freed, summary: `Deleted ${items.length} items` },
-          items.map((item) => ({ at: now, kind: 'deleted', path: item.path, detail: null, bytes: item.bytes })),
+          {
+            startedBy: 'button',
+            startedAt: now,
+            finishedAt: now,
+            outcome: 'done',
+            freedBytes: recycled ? 0 : changedBytes,
+            changedBytes,
+            summary: recycled ? `Sent ${items.length} items to the Recycle Bin` : `Deleted ${items.length} items`,
+          },
+          items.map((item) => ({ at: now, kind: recycled ? 'recycled' : 'deleted', path: item.path, detail: null, bytes: item.bytes })),
         );
         setTimeout(changed);
         return { result: 'recorded', run } satisfies RunResult;
@@ -277,6 +347,20 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         return activity.filter((line) => line.runId === id);
       case 'activity_totals':
         return { freedThisMonth: runs.reduce((sum, r) => sum + r.freedBytes, 0) };
+      case 'never_touch_list':
+        return neverTouch;
+      case 'never_touch_add': {
+        const path = String(args.path);
+        if (!/^([a-z]:\\|\\\\)/i.test(path)) throw `"${path}" needs to be a full path, such as D:\\Photos.`;
+        if (!neverTouch.includes(path)) neverTouch.push(path);
+        neverTouch.sort();
+        return neverTouch;
+      }
+      case 'never_touch_remove': {
+        const at = neverTouch.indexOf(String(args.path));
+        if (at >= 0) neverTouch.splice(at, 1);
+        return neverTouch;
+      }
       default:
         throw `The browser stand-in doesn't know "${command}".`;
     }

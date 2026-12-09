@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use handyman_engine::{
-    RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, plan_recipe, save_task, set_task_enabled,
+    RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe, save_task,
+    set_task_enabled,
 };
 use handyman_scheduler::next_after;
 use handyman_store::{ActivityRow, RunRow, Store, TaskRow, Timestamp};
@@ -170,10 +171,11 @@ pub async fn task_run(
 pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (task, on) = {
+        let (task, on, never_touch) = {
             let store = lock(&state.store);
             let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
-            (task, modules_on(&store, &state.modules).map_err(text)?)
+            let on = modules_on(&store, &state.modules).map_err(text)?;
+            (task, on, never_touch_rules(&store).map_err(text)?)
         };
         let recipe = Recipe::from_json(&task.recipe).map_err(text)?;
         let plan = plan_recipe(
@@ -182,6 +184,7 @@ pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
             &recipe,
             |module| on.contains(&module),
             &StopFlag::new(),
+            &never_touch,
             Timestamp::now(),
         )
         .map_err(text)?;

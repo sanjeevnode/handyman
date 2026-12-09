@@ -18,7 +18,8 @@ use serde::de::DeserializeOwned;
 
 pub mod work;
 
-pub use work::{Change, ItemOutcome, PlanContext, PlanItem, SkippedItem, StepPlan, StopFlag};
+pub use handyman_safety::NeverTouch;
+pub use work::{Change, ItemOutcome, PlanItem, SkippedItem, StepPlan, StopFlag, WorkContext};
 
 /// Which release an action ships in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -111,23 +112,24 @@ pub trait Module: Send + Sync {
     /// cloud files, files in use) apply here: anything refused goes in `skipped`.
     ///
     /// Until a module's phase builds this, it says so.
-    fn plan(&self, step: &Step, cx: &PlanContext<'_>) -> Result<StepPlan, String> {
+    fn plan(&self, step: &Step, cx: &WorkContext<'_>) -> Result<StepPlan, String> {
         let _ = cx;
         Err(not_built_yet(self, step))
     }
 
     /// Carries out a plan, item by item, calling `report` with each item's index in
-    /// `items` and how it went. Check `stop` between items and return early when it is
+    /// `items` and how it went. Check `cx.stop` between items and return early when it is
     /// set. Each item is checked again before it is changed: if it changed since the
-    /// plan, it is skipped. An `Err` means the whole step failed.
+    /// plan, or is now in a never-touch area, it is skipped. An `Err` means the whole
+    /// step failed.
     fn act(
         &self,
         step: &Step,
         items: &[PlanItem],
-        stop: &StopFlag,
+        cx: &WorkContext<'_>,
         report: &mut dyn FnMut(usize, ItemOutcome),
     ) -> Result<(), String> {
-        let _ = (items, stop, report);
+        let _ = (items, cx, report);
         Err(not_built_yet(self, step))
     }
 }
@@ -333,15 +335,18 @@ mod tests {
         let fake = Fake { id: "a", actions: WAIT };
         let wait = step(r#"{"type":"wait","seconds":5}"#);
         let stop = StopFlag::new();
-        let cx = PlanContext {
+        let never_touch = NeverTouch::empty();
+        let cx = WorkContext {
             stop: &stop,
             conditions: &[],
+            never_touch: &never_touch,
+            now: jiff::Timestamp::UNIX_EPOCH,
         };
         assert_eq!(
             fake.plan(&wait, &cx),
             Err("\"Wait\" isn't built yet. It comes in phase 0 of the build plan.".into())
         );
-        assert!(fake.act(&wait, &[], &stop, &mut |_, _| {}).is_err());
+        assert!(fake.act(&wait, &[], &cx, &mut |_, _| {}).is_err());
     }
 
     #[test]

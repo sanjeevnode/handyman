@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use handyman_safety::NeverTouch;
 use handyman_tasks::Condition;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -33,13 +34,19 @@ impl StopFlag {
     }
 }
 
-/// What a module gets while planning.
-pub struct PlanContext<'a> {
-    /// Check this in long scans, and return early when it is set.
+/// What a module gets while planning and acting.
+pub struct WorkContext<'a> {
+    /// Check this in long scans and between items, and return early when it is set.
     pub stop: &'a StopFlag,
     /// The task's conditions. Most are checked by the engine before planning starts;
     /// filters such as "project not changed for 14 days" are for the module to apply.
     pub conditions: &'a [Condition],
+    /// Where Handyman never deletes or moves anything: Windows' own folders, the user
+    /// folder itself, and the user's never-touch list. Check every path, in the plan and
+    /// again just before changing it.
+    pub never_touch: &'a NeverTouch,
+    /// The time the work counts from, as in "older than 30 days".
+    pub now: Timestamp,
 }
 
 /// What will happen to an item.
@@ -110,6 +117,10 @@ pub struct SkippedItem {
 pub struct StepPlan {
     pub items: Vec<PlanItem>,
     pub skipped: Vec<SkippedItem>,
+    /// Something the user should know before saying yes, such as "This folder is in
+    /// OneDrive, so deleting here deletes there too."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl StepPlan {
@@ -123,7 +134,9 @@ impl StepPlan {
 pub enum ItemOutcome {
     /// Changed as planned. `freed` is the disk space it gave back.
     Done { freed: u64 },
-    /// Left as it was, and why: it changed since the plan, or is in use now.
+    /// Left as it was, and why: it changed since the plan, or is in use now. An item can
+    /// be reported twice when part of it went and part stayed: `Done` with what was
+    /// freed, then `Skipped` with why the rest stayed.
     Skipped(String),
     /// Tried, and it didn't work.
     Failed(String),

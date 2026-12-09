@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 mod runs;
 mod tasks;
 
-pub use runs::{ActivityEntry, ActivityRow, Outcome, RunRow};
+pub use runs::{ActivityEntry, ActivityRow, Outcome, RunRow, Sizes};
 pub use tasks::TaskRow;
 
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +86,11 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE tasks ADD COLUMN last_checked_at TEXT;
     ALTER TABLE runs ADD COLUMN task_name TEXT;
     CREATE INDEX runs_by_task ON runs(task_id, started_at);
+    "#,
+    // Version 3: cleaning. How much a run deleted, recycled or moved, freed or not. Sending
+    // to the Recycle Bin frees nothing, but the big-change check still compares sizes.
+    r#"
+    ALTER TABLE runs ADD COLUMN changed_bytes INTEGER NOT NULL DEFAULT 0;
     "#,
 ];
 

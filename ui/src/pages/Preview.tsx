@@ -1,4 +1,4 @@
-import { CircleCheck, TriangleAlert } from 'lucide-react';
+import { CircleCheck, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -7,19 +7,16 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { api, errorText } from '@/lib/api';
 import { age, size } from '@/lib/format';
 import { useNav } from '@/lib/nav';
-import type { Change, PlanItem, RunRow, TaskPlan } from '@/lib/types';
+import type { PlanItem, RunRow, TaskPlan } from '@/lib/types';
 
 /** How many items show before "Show all". */
 const FIRST = 8;
 
-const VERB: Record<Change, [string, string]> = {
-  deleteForever: ['Delete', 'permanently'],
-  toRecycleBin: ['Send', 'to the Recycle Bin'],
-  move: ['Move', ''],
-  closeApp: ['Close', ''],
-  runCommand: ['Run', ''],
-  power: ['Do', ''],
-};
+/** A plan item with the kind of step it came from. */
+type Row = PlanItem & { stepType: string };
+
+/** How many skipped items show before "Show all". */
+const FIRST_SKIPPED = 6;
 
 /**
  * What a task found, before it changes anything. Untick an item to keep it. Approving acts
@@ -30,7 +27,9 @@ export function Preview({ taskId }: { taskId: number }) {
   const [plan, setPlan] = useState<TaskPlan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [kept, setKept] = useState<Set<string>>(new Set());
+  const [protectedPaths, setProtectedPaths] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState(false);
+  const [showAllSkipped, setShowAllSkipped] = useState(false);
   const [working, setWorking] = useState(false);
   const [done, setDone] = useState<RunRow | null>(null);
 
@@ -41,14 +40,37 @@ export function Preview({ taskId }: { taskId: number }) {
       .then(setPlan, (error) => setProblem(errorText(error)));
   }, [taskId]);
 
-  const items = useMemo(
-    () => (plan?.steps.flatMap((step) => step.items) ?? []).slice().sort((a, b) => b.bytes - a.bytes),
+  const items: Row[] = useMemo(
+    () =>
+      (plan?.steps.flatMap((step) => step.items.map((item) => ({ ...item, stepType: step.step.type }))) ?? [])
+        .slice()
+        .sort((a, b) => b.bytes - a.bytes),
     [plan],
   );
   const skipped = plan?.steps.flatMap((step) => step.skipped) ?? [];
+  const warnings = [plan?.warning, ...(plan?.steps.map((step) => step.warning) ?? [])].filter(Boolean) as string[];
   const included = items.filter((item) => !item.path || !kept.has(item.path));
-  const total = included.reduce((sum, item) => sum + item.bytes, 0);
-  const change = items[0]?.change ?? 'deleteForever';
+  const forever = included.filter((item) => item.change === 'deleteForever');
+  const recycled = included.filter((item) => item.change === 'toRecycleBin');
+  const sum = (list: Row[]) => list.reduce((total, item) => total + item.bytes, 0);
+
+  function keep(path: string, yes: boolean) {
+    const next = new Set(kept);
+    if (yes) next.add(path);
+    else next.delete(path);
+    setKept(next);
+  }
+
+  async function neverTouch(path: string) {
+    setProblem(null);
+    try {
+      await api.neverTouch.add(path);
+      setProtectedPaths(new Set(protectedPaths).add(path));
+      keep(path, true);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
 
   const groups = useMemo(() => {
     const totals = new Map<string, number>();
@@ -88,7 +110,10 @@ export function Preview({ taskId }: { taskId: number }) {
             {done.summary}
             {done.freedBytes > 0 && `. Freed ${size(done.freedBytes)}.`}
           </p>
-          <span className="text-caption text-muted">Next time it runs on its own, without asking. If you change its steps, you see a preview again.</span>
+          <span className="text-caption text-muted">
+            Next time it runs on its own, without asking. You see a preview again if you change its steps, or if a run
+            would remove much more than usual.
+          </span>
           <div className="mt-2 flex gap-2">
             <Button variant="main" onClick={() => go({ page: 'activity' })}>
               See what it did
@@ -109,19 +134,39 @@ export function Preview({ taskId }: { taskId: number }) {
     );
   }
 
-  const [verb, how] = VERB[change];
   const shown = showAll ? items : items.slice(0, FIRST);
   const hidden = items.slice(FIRST);
+  const count = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`;
+  const title =
+    items.length === 0
+      ? 'Nothing to do'
+      : recycled.length === 0
+        ? `Would free ${size(sum(forever))} from ${count(forever.length)}`
+        : forever.length === 0
+          ? `Would send ${count(recycled.length)}, ${size(sum(recycled))}, to the Recycle Bin`
+          : `Would free ${size(sum(forever))} and send ${size(sum(recycled))} to the Recycle Bin`;
+  const action =
+    recycled.length === 0
+      ? `Delete ${count(included.length)} permanently`
+      : forever.length === 0
+        ? `Send ${count(included.length)} to the Recycle Bin`
+        : `Go ahead with ${count(included.length)}`;
+  const shownSkipped = showAllSkipped ? skipped : skipped.slice(0, FIRST_SKIPPED);
 
   return (
     <div className="flex max-w-[860px] flex-col gap-5">
       <header className="flex flex-col gap-1">
         {crumbs}
-        <h1 className="m-0 font-display text-title">
-          {items.length === 0 ? 'Nothing to do' : `Would free ${size(total)} from ${included.length} ${included.length === 1 ? 'item' : 'items'}`}
-        </h1>
+        <h1 className="m-0 font-display text-title">{title}</h1>
         <span className="text-muted">Found just now. Nothing has been changed yet.</span>
       </header>
+
+      {warnings.map((warning) => (
+        <Card key={warning} className="flex items-start gap-2.5 border-warn/60 p-4">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
+          <span>{warning}</span>
+        </Card>
+      ))}
 
       {groups.length > 1 && (
         <Card className="flex flex-col gap-2.5 p-4">
@@ -146,16 +191,12 @@ export function Preview({ taskId }: { taskId: number }) {
           </div>
           {shown.map((item, index) => (
             <ItemRow
-              key={item.path ?? index}
+              key={`${item.path ?? index}-${item.modified ?? ''}`}
               item={item}
               kept={!!item.path && kept.has(item.path)}
-              onKeep={(keep) => {
-                if (!item.path) return;
-                const next = new Set(kept);
-                if (keep) next.add(item.path);
-                else next.delete(item.path);
-                setKept(next);
-              }}
+              isProtected={!!item.path && protectedPaths.has(item.path)}
+              onKeep={(yes) => item.path && keep(item.path, yes)}
+              onNeverTouch={item.path && item.stepType !== 'emptyRecycleBin' ? () => void neverTouch(item.path!) : undefined}
             />
           ))}
           {!showAll && hidden.length > 0 && (
@@ -176,11 +217,19 @@ export function Preview({ taskId }: { taskId: number }) {
           <h2 className="m-0 flex items-center gap-1.5 text-body font-semibold">
             <TriangleAlert className="size-4 text-warn" /> Left alone: {skipped.length}
           </h2>
-          {skipped.map((item, index) => (
+          {shownSkipped.map((item, index) => (
             <span key={index} className="text-caption text-soft">
-              <span className="font-mono text-code">{item.path ?? 'An item'}</span> · {item.why}
+              <span data-selectable className="font-mono text-code">
+                {item.path ?? 'An item'}
+              </span>{' '}
+              · {item.why}
             </span>
           ))}
+          {!showAllSkipped && skipped.length > FIRST_SKIPPED && (
+            <Button size="sm" variant="quiet" className="self-start" onClick={() => setShowAllSkipped(true)}>
+              Show all {skipped.length}
+            </Button>
+          )}
         </Card>
       )}
 
@@ -188,8 +237,8 @@ export function Preview({ taskId }: { taskId: number }) {
 
       <footer className="flex items-center gap-2">
         {items.length > 0 ? (
-          <Button variant={change === 'deleteForever' ? 'danger' : 'main'} disabled={working || included.length === 0} onClick={() => void approve()}>
-            {working ? 'Working…' : `${verb} ${included.length} ${included.length === 1 ? 'item' : 'items'} ${how}`.trim()}
+          <Button variant={forever.length > 0 ? 'danger' : 'main'} disabled={working || included.length === 0} onClick={() => void approve()}>
+            {working ? 'Working…' : action}
           </Button>
         ) : null}
         <Button onClick={() => go({ page: 'tasks' })}>Close</Button>
@@ -198,20 +247,52 @@ export function Preview({ taskId }: { taskId: number }) {
   );
 }
 
-function ItemRow({ item, kept, onKeep }: { item: PlanItem; kept: boolean; onKeep: (keep: boolean) => void }) {
+function ItemRow({
+  item,
+  kept,
+  isProtected,
+  onKeep,
+  onNeverTouch,
+}: {
+  item: Row;
+  kept: boolean;
+  isProtected: boolean;
+  onKeep: (keep: boolean) => void;
+  onNeverTouch?: () => void;
+}) {
   const [folder, name] = splitPath(item.path ?? item.detail ?? '');
+  const when = item.stepType === 'emptyRecycleBin' ? 'Deleted' : 'Last changed';
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
+    <div className="group flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
       <Checkbox checked={!kept} onCheckedChange={(on) => onKeep(!on)} label={`Include ${item.path ?? ''}`} />
       <div className={kept ? 'flex min-w-0 flex-1 flex-col opacity-50' : 'flex min-w-0 flex-1 flex-col'}>
-        <span data-selectable className="truncate font-mono text-code">
+        <span data-selectable className="truncate font-mono text-code" title={item.path ?? undefined}>
           <span className="text-muted">{folder}</span>
           {name}
         </span>
-        {item.modified && <span className="text-caption text-muted">Last changed {age(item.modified)} ago</span>}
-        {item.change === 'move' && item.to && <span className="text-caption text-muted">To {item.to}</span>}
+        <span className="text-caption text-muted">
+          {item.modified && `${when} ${age(item.modified)} ago`}
+          {item.change === 'toRecycleBin' && ' · to the Recycle Bin'}
+          {item.change === 'move' && item.to && ` · to ${item.to}`}
+        </span>
       </div>
-      <span className="text-soft tabular-nums">{item.bytes > 0 ? size(item.bytes) : ''}</span>
+      {isProtected ? (
+        <span className="flex items-center gap-1 text-caption text-action-text">
+          <ShieldCheck className="size-3.5" /> Never touched
+        </span>
+      ) : (
+        onNeverTouch && (
+          <Button
+            size="sm"
+            variant="quiet"
+            className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+            onClick={onNeverTouch}
+          >
+            Never touch
+          </Button>
+        )
+      )}
+      <span className="w-16 text-right text-soft tabular-nums">{item.bytes > 0 ? size(item.bytes) : ''}</span>
     </div>
   );
 }

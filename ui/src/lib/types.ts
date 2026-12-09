@@ -52,6 +52,8 @@ export type RunRow = {
   /** Null while it runs. */
   outcome: Outcome | null;
   freedBytes: number;
+  /** The size of everything deleted, recycled or moved. More than freedBytes when files went to the Recycle Bin. */
+  changedBytes: number;
   summary: string | null;
 };
 
@@ -102,6 +104,8 @@ export type PlannedStep = {
   guard: 'none' | 'preview' | 'confirm';
   items: PlanItem[];
   skipped: SkippedItem[];
+  /** Something to know before saying yes, such as a folder being in OneDrive. */
+  warning?: string;
 };
 
 export type TaskPlan = {
@@ -109,6 +113,8 @@ export type TaskPlan = {
   taskName: string;
   madeAt: string;
   steps: PlannedStep[];
+  /** Why an approved task waits anyway: the run is much bigger than usual. */
+  warning?: string;
 };
 
 export type RunResult =

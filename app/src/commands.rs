@@ -1,7 +1,12 @@
 //! Commands the window can call for the app and its modules. Task commands are in
 //! `tasks.rs`. Each returns plain data, or an error message to show as it is.
 
-use handyman_engine::{lock, module_is_on, set_module_on as save_module_on};
+use std::path::PathBuf;
+
+use handyman_engine::{
+    add_never_touch, lock, module_is_on, never_touch_list as saved_never_touch, remove_never_touch,
+    set_module_on as save_module_on,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -65,4 +70,22 @@ pub fn set_module_on(state: State<'_, AppState>, id: String, on: bool) -> Result
         return Err(format!("There is no module called \"{id}\"."));
     }
     save_module_on(&lock(&state.store), &id, on).map_err(|err| err.to_string())
+}
+
+/// The user's never-touch list.
+#[tauri::command]
+pub fn never_touch_list(state: State<'_, AppState>) -> Result<Vec<PathBuf>, String> {
+    saved_never_touch(&lock(&state.store)).map_err(|err| err.to_string())
+}
+
+/// Adds a folder or file to the never-touch list. Returns the list.
+#[tauri::command]
+pub fn never_touch_add(state: State<'_, AppState>, path: PathBuf) -> Result<Vec<PathBuf>, String> {
+    add_never_touch(&lock(&state.store), &path).map_err(|err| err.to_string())
+}
+
+/// Takes a folder or file off the never-touch list. Returns the list.
+#[tauri::command]
+pub fn never_touch_remove(state: State<'_, AppState>, path: PathBuf) -> Result<Vec<PathBuf>, String> {
+    remove_never_touch(&lock(&state.store), &path).map_err(|err| err.to_string())
 }

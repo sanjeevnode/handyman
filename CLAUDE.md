@@ -11,6 +11,9 @@ Handyman is a Windows tray app for PC chores. Plans and the design system are in
 - **Plan before act.** A module's `plan` changes nothing; `act` changes only the items in the plan it is given, checks each again first, and checks the Stop flag between items. Safety rules belong in `plan`, so the preview shows what will be left alone and why.
 - **Database migrations are append-only.** Add a new entry to `MIGRATIONS` in `crates/store`; never edit one that has shipped.
 - **Anything that deletes or moves files** plans first, passes the safety checks, shows a preview on its first run, and records what it did for the activity log and undo.
+- **Use the safety crate, don't copy it.** `WorkContext.never_touch` checks a path at plan and again at act; `handyman_safety` has the recent, partial-download and cloud-file checks. Delete through `handyman_ops::delete_forever` (Temp, build folders) or `RecycleBin::send` (the user's own files), never `std::fs::remove_*` directly.
+- **Tests that age files** use `handyman_safety::backdate`, because Windows counts a file's created time too.
+- **When a phase is done,** raise `BUILT_PHASE` in `ui/src/modules/index.ts` and update the README status.
 - **Commands return readable errors** (`Result<T, String>` with a sentence a person can act on).
 
 ## The look

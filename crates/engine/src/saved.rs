@@ -1,6 +1,8 @@
-//! Saving tasks and turning modules on and off.
+//! Saving tasks, turning modules on and off, and the never-touch list.
 
-use handyman_module::Registry;
+use std::path::{Path, PathBuf};
+
+use handyman_module::{NeverTouch, Registry};
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::Recipe;
 
@@ -36,6 +38,52 @@ pub fn modules_on(store: &Store, registry: &Registry) -> std::result::Result<Vec
 /// Turns a module on or off.
 pub fn set_module_on(store: &Store, id: &str, on: bool) -> std::result::Result<(), StoreError> {
     store.set_setting(&module_key(id), if on { "true" } else { "false" })
+}
+
+const NEVER_TOUCH: &str = "safety.neverTouch";
+
+/// The user's never-touch list: folders and files Handyman never deletes or moves.
+pub fn never_touch_list(store: &Store) -> std::result::Result<Vec<PathBuf>, StoreError> {
+    Ok(store
+        .setting(NEVER_TOUCH)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+/// Adds a path to the never-touch list. Does nothing if it is already there.
+pub fn add_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
+    if !path.is_absolute() {
+        return Err(EngineError::Plan(format!(
+            "\"{}\" needs to be a full path, such as D:\\Photos.",
+            path.display()
+        )));
+    }
+    let mut list = never_touch_list(store)?;
+    if !list.iter().any(|known| known == path) {
+        list.push(path.to_path_buf());
+        list.sort();
+        save_never_touch(store, &list)?;
+    }
+    Ok(list)
+}
+
+/// Takes a path off the never-touch list.
+pub fn remove_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
+    let mut list = never_touch_list(store)?;
+    list.retain(|known| known != path);
+    save_never_touch(store, &list)?;
+    Ok(list)
+}
+
+fn save_never_touch(store: &Store, list: &[PathBuf]) -> std::result::Result<(), StoreError> {
+    let json = serde_json::to_string(list).expect("paths always serialize");
+    store.set_setting(NEVER_TOUCH, &json)
+}
+
+/// The never-touch rules for this PC: Windows' own folders, the user folder and its main
+/// folders, and the user's list.
+pub fn never_touch_rules(store: &Store) -> std::result::Result<NeverTouch, StoreError> {
+    Ok(NeverTouch::this_pc(&never_touch_list(store)?))
 }
 
 /// Checks a recipe and saves it, as a new task (`id` None) or over an existing one.
@@ -131,6 +179,21 @@ mod tests {
         let task = set_task_enabled(&store, task.id, false, now()).unwrap();
         assert!(!task.enabled);
         assert!(!Recipe::from_json(&task.recipe).unwrap().enabled);
+    }
+
+    #[test]
+    fn the_never_touch_list_is_kept_in_settings() {
+        let (store, _registry, dir) = setup();
+        let store = store.into_inner().unwrap();
+        let photos = dir.path().join("Photos");
+        assert!(never_touch_list(&store).unwrap().is_empty());
+        add_never_touch(&store, &photos).unwrap();
+        add_never_touch(&store, &photos).unwrap();
+        assert_eq!(never_touch_list(&store).unwrap(), std::slice::from_ref(&photos));
+        assert!(never_touch_rules(&store).unwrap().check(&photos.join("a.jpg")).is_err());
+        assert!(add_never_touch(&store, Path::new("relative")).is_err());
+        remove_never_touch(&store, &photos).unwrap();
+        assert!(never_touch_list(&store).unwrap().is_empty());
     }
 
     #[test]

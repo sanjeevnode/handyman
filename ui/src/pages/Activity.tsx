@@ -145,7 +145,13 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
           <span className="text-caption text-soft">{run.outcome === null ? 'Running…' : run.summary}</span>
           <span className="text-caption text-muted">{STARTED_BY[run.startedBy] ?? run.startedBy}</span>
         </span>
-        {run.freedBytes > 0 && <span className="shrink-0 text-soft tabular-nums">{size(run.freedBytes)}</span>}
+        {run.freedBytes > 0 ? (
+          <span className="shrink-0 text-soft tabular-nums">{size(run.freedBytes)}</span>
+        ) : run.changedBytes > 0 ? (
+          <span className="shrink-0 text-muted tabular-nums" title="Sent to the Recycle Bin. Space is freed when it is emptied.">
+            {size(run.changedBytes)} to Recycle Bin
+          </span>
+        ) : null}
         <Chevron className="mt-0.5 size-4 shrink-0 text-muted" />
       </button>
       {open && (
@@ -171,7 +177,7 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
 
 const KIND_WORD: Record<string, string> = {
   deleted: 'Deleted',
-  recycled: 'Recycled',
+  recycled: 'To Bin',
   moved: 'Moved',
   closed: 'Closed',
   ran: 'Ran',

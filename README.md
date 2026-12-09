@@ -2,20 +2,37 @@
 
 A small Windows app that keeps your PC tidy: it cleans junk files, clears old project build folders, sorts Downloads, closes everything and shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and anything that deletes shows you a preview first.
 
-**Status:** Phase 0, project setup. The app runs, lives in the tray and has its database, but it doesn't clean anything yet.
+**Status:** Phase 2, cleaning. Tasks run on a schedule or when Windows starts, and the four cleaning actions work. Developer cleaning (old project build folders) comes next, in phase 3.
 
 ## What works in this build
 
+- **Tasks.** Each task is When (a schedule, or when Windows starts) → If (plugged in, idle for N minutes, a drive low on space) → Do (one or more steps). Missed scheduled runs catch up. **Run now** works for any task.
+- **A preview before anything is deleted.** The first run of a task that deletes or moves files stops and shows the list, biggest first. Untick anything to keep it. Approve once and later runs go ahead by themselves.
+- **Cleaning:**
+  - **Clear Temp folder:** deletes files in your Temp folder that are older than 2 days (you can change it). Files still in use are left, with the app that has them open.
+  - **Empty Recycle Bin:** everything, or only what was deleted more than N days ago.
+  - **Clear old screenshots:** sends screenshots older than 30 days from Pictures\Screenshots (and any folders you add) to the Recycle Bin. Only files with a screenshot's own name are touched, so a screenshot you renamed stays.
+  - **Clear old Downloads:** sends installers, archives, disk images and torrents older than 30 days to the Recycle Bin. You pick which kinds.
+- **Safety rules, always on:**
+  - Windows' own folders, Program Files, the top of a drive and your user folder itself are never touched.
+  - Your own **Never touch** list is in Settings, and each item in a preview has a **Never touch** button.
+  - Files changed in the last 2 minutes, or still downloading, are left.
+  - OneDrive files that are only in the cloud are left. A warning shows when screenshots or Downloads are in OneDrive, because the Recycle Bin there deletes them on your other devices too.
+  - Shortcuts and links are removed as links; Handyman never follows them into another folder.
+  - A run that would remove over 20 GB, or five times more than last time, waits for you to look first, even if you approved the task.
+  - Anything picked for the preview is checked again just before it is deleted, and left if it changed.
+- **Activity:** what ran, what started it, and every item done, skipped or failed, with the reason.
 - **Tray icon.** Closing the window keeps Handyman running in the tray. Quit is in the tray menu.
 - **Start with Windows** (off by default; turn it on in Settings). It then starts quietly in the tray.
 - **One copy at a time.** Opening Handyman again just shows the window.
-- **Local database** (`handyman.db` in your app data folder) with tasks, runs, the activity log, undo records and settings.
-- **Seven modules** you can turn on or off in Settings. Turning one off hides its screens straight away and is remembered.
-- **The look from the design system:** dark Graphite with Plum and Teal, cut corners, Segoe UI Variable, and a square window.
+- **Local database** (`handyman.db` in your app data folder). Nothing leaves your PC.
+- **Seven modules** you can turn on or off in Settings. Turning one off hides its screens and pauses tasks that use it.
 
 ## Try a test build
 
-Each push builds a Windows installer. Open the latest run under **Actions**, download **handyman-setup** and run the `.exe` inside. It's unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
+Download the installer from the [latest release](https://github.com/sanjeevnode/handyman/releases/latest) and run it. Every push also builds one: open the latest run under **Actions** and download **handyman-setup**.
+
+The installer is unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
 
 ## Build it yourself (Windows)
 
@@ -68,13 +85,13 @@ crates/          the shared core, always on
   tasks/         When → If → Do recipes (steps name an action a module owns)
   engine/        runs tasks: conditions, plan, preview, act, activity log
   scheduler/     when schedules are due, and catching up on missed runs
-  ops/           delete, move, Recycle Bin, close apps, power   (phase 2)
-  safety/        never-touch folders and the big-change check   (phase 2)
-  scan/          folder scanning, project detection, sizes      (phase 3)
+  ops/           delete for good, the Recycle Bin (move and power come later)
+  safety/        never-touch, the big-change check, recent, partial and cloud files
+  scan/          folder sizes (project detection comes in phase 3)
   store/         SQLite: tasks, runs, activity, undo, settings
   win/           small, safe wrappers around Windows APIs
 modules/         one crate per feature area
-  cleaning/      Temp, Recycle Bin, old screenshots and Downloads   (phase 2)
+  cleaning/      Temp, Recycle Bin, old screenshots and Downloads   (works)
   dev-cleaning/  project build folders, Gradle, package caches     (phase 3)
   organising/    sorting Downloads, Desktop and any folder          (phase 4)
   power/         shut down, close everything, timer, free up memory (phase 5)

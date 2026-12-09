@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use handyman_engine::{RunRequest, RunResult, Runner, StopFlag, TaskPlan};
+use handyman_safety::size_text as size;
 use handyman_store::Outcome;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -144,7 +145,11 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
             registry: &state.modules,
             machine: &ThisPc,
         };
-        let result = runner.run(request, &stop).map_err(|error| error.to_string());
+        let result = {
+            // Low CPU and disk priority while scanning and deleting, so the PC stays quick.
+            let _background = handyman_win::background_mode();
+            runner.run(request, &stop).map_err(|error| error.to_string())
+        };
 
         *lock(&current) = None;
         let _ = app.emit(
@@ -191,10 +196,13 @@ fn notify(app: &AppHandle, result: &Reply) {
         }
         Ok(RunResult::NeedsPreview { plan, .. }) => (
             format!("{} is waiting for you", plan.task_name),
-            format!(
-                "It found {} to clean up. Open Handyman to look at the list first.",
-                size(plan.total_bytes())
-            ),
+            match &plan.warning {
+                Some(warning) => format!("{warning} Open Handyman to look at the list."),
+                None => format!(
+                    "It found {} to clean up. Open Handyman to look at the list first.",
+                    size(plan.total_bytes())
+                ),
+            },
         ),
         Ok(RunResult::NeedsConfirm { plan }) => (
             format!("{} is waiting for you", plan.task_name),
@@ -207,33 +215,4 @@ fn notify(app: &AppHandle, result: &Reply) {
 
 fn summary(run: &handyman_store::RunRow) -> String {
     run.summary.clone().unwrap_or_default()
-}
-
-/// A size in plain units, such as "1.2 GB" or "340 MB".
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    match unit {
-        0 => format!("{bytes} bytes"),
-        _ if value < 10.0 => format!("{value:.1} {}", UNITS[unit]),
-        _ => format!("{value:.0} {}", UNITS[unit]),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::size;
-
-    #[test]
-    fn sizes_read_plainly() {
-        assert_eq!(size(512), "512 bytes");
-        assert_eq!(size(1536), "1.5 KB");
-        assert_eq!(size(340 * 1024 * 1024), "340 MB");
-        assert_eq!(size(1_288_490_189), "1.2 GB");
-    }
 }

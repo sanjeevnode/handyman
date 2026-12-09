@@ -8,6 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+handyman-safety.workspace = true
+handyman-scan.workspace = true
+handyman-win.workspace = true
+jiff.workspace = true
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

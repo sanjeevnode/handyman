@@ -56,8 +56,28 @@ pub struct RunRow {
     pub finished_at: Option<Timestamp>,
     pub outcome: Option<Outcome>,
     pub freed_bytes: u64,
+    /// The size of everything it deleted, recycled or moved. Sending to the Recycle Bin
+    /// frees nothing, so this can be more than `freed_bytes`.
+    pub changed_bytes: u64,
     /// One line for the activity list, such as "Deleted 412 files".
     pub summary: Option<String>,
+}
+
+/// How much a run freed and changed. See [`RunRow`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sizes {
+    pub freed: u64,
+    pub changed: u64,
+}
+
+impl Sizes {
+    /// A run that deleted for good: what it changed it freed.
+    pub fn freed(bytes: u64) -> Self {
+        Sizes {
+            freed: bytes,
+            changed: bytes,
+        }
+    }
 }
 
 /// One line of the activity log: a file deleted or moved, an item skipped and why, an
@@ -82,7 +102,8 @@ pub struct ActivityRow {
     pub entry: ActivityEntry,
 }
 
-const RUN_COLUMNS: &str = "id, task_id, task_name, started_by, started_at, finished_at, outcome, freed_bytes, summary";
+const RUN_COLUMNS: &str =
+    "id, task_id, task_name, started_by, started_at, finished_at, outcome, freed_bytes, summary, changed_bytes";
 
 fn read_run(row: &Row<'_>) -> rusqlite::Result<RunRow> {
     let outcome: Option<String> = row.get(6)?;
@@ -95,6 +116,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<RunRow> {
         finished_at: read_optional_time(5, row.get(5)?)?,
         outcome: outcome.as_deref().and_then(Outcome::parse),
         freed_bytes: from_db(row.get(7)?),
+        changed_bytes: from_db(row.get(9)?),
         summary: row.get(8)?,
     })
 }
@@ -125,19 +147,36 @@ impl Store {
     }
 
     /// Records how a run ended.
-    pub fn finish_run(
-        &self,
-        run_id: i64,
-        outcome: Outcome,
-        at: Timestamp,
-        freed_bytes: u64,
-        summary: &str,
-    ) -> Result<()> {
+    pub fn finish_run(&self, run_id: i64, outcome: Outcome, at: Timestamp, sizes: Sizes, summary: &str) -> Result<()> {
         self.conn.execute(
-            "UPDATE runs SET outcome = ?2, finished_at = ?3, freed_bytes = ?4, summary = ?5 WHERE id = ?1",
-            params![run_id, outcome.as_str(), stamp(at), to_db(freed_bytes), summary],
+            "UPDATE runs SET outcome = ?2, finished_at = ?3, freed_bytes = ?4, changed_bytes = ?5, summary = ?6
+             WHERE id = ?1",
+            params![
+                run_id,
+                outcome.as_str(),
+                stamp(at),
+                to_db(sizes.freed),
+                to_db(sizes.changed),
+                summary
+            ],
         )?;
         Ok(())
+    }
+
+    /// How much the task's last run that changed anything deleted, recycled or moved.
+    /// The big-change check compares the next run with it.
+    pub fn last_changed_bytes(&self, task_id: i64) -> Result<Option<u64>> {
+        let bytes: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT changed_bytes FROM runs
+                 WHERE task_id = ?1 AND outcome = 'done' AND changed_bytes > 0
+                 ORDER BY id DESC LIMIT 1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(bytes.map(from_db))
     }
 
     /// Marks runs that never finished, because Handyman closed or crashed part way
@@ -270,7 +309,13 @@ mod tests {
             )
             .unwrap();
         store
-            .finish_run(run, Outcome::Done, at("2026-12-09T10:00:02Z"), 150, "Deleted 2 files")
+            .finish_run(
+                run,
+                Outcome::Done,
+                at("2026-12-09T10:00:02Z"),
+                Sizes::freed(150),
+                "Deleted 2 files",
+            )
             .unwrap();
 
         let done = store.run(run).unwrap().unwrap();
@@ -323,11 +368,38 @@ mod tests {
                 .start_run(None, "t", "schedule", at(&format!("2026-12-0{day}T10:00:00Z")))
                 .unwrap();
             store
-                .finish_run(run, Outcome::Done, at(&format!("2026-12-0{day}T10:01:00Z")), bytes, "")
+                .finish_run(
+                    run,
+                    Outcome::Done,
+                    at(&format!("2026-12-0{day}T10:01:00Z")),
+                    Sizes::freed(bytes),
+                    "",
+                )
                 .unwrap();
         }
         assert_eq!(store.freed_since(at("2026-12-05T00:00:00Z")).unwrap(), 230);
         assert_eq!(store.freed_since(at("2026-12-09T00:00:00Z")).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_last_run_that_changed_anything_is_the_baseline() {
+        let store = Store::open_in_memory().unwrap();
+        let task = store
+            .add_task("Clear screenshots", true, "{}", at("2026-12-01T09:00:00Z"))
+            .unwrap();
+        assert_eq!(store.last_changed_bytes(task).unwrap(), None);
+        let runs = [
+            (Outcome::Done, Sizes { freed: 0, changed: 500 }),
+            (Outcome::Done, Sizes::default()),
+            (Outcome::Failed, Sizes::freed(9000)),
+        ];
+        for (day, (outcome, sizes)) in runs.into_iter().enumerate() {
+            let when = at(&format!("2026-12-0{}T10:00:00Z", day + 2));
+            let run = store.start_run(Some(task), "t", "schedule", when).unwrap();
+            store.finish_run(run, outcome, when, sizes, "").unwrap();
+        }
+        assert_eq!(store.last_changed_bytes(task).unwrap(), Some(500));
+        assert_eq!(store.runs(1, None).unwrap()[0].changed_bytes, 9000);
     }
 
     #[test]

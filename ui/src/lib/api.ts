@@ -26,6 +26,12 @@ export const api = {
   runs: (before?: number, limit?: number) => call<RunRow[]>('runs_list', { before: before ?? null, limit: limit ?? null }),
   activity: (runId: number) => call<ActivityRow[]>('run_activity', { id: runId }),
   totals: () => call<{ freedThisMonth: number }>('activity_totals'),
+  /** The never-touch list: folders and files Handyman never deletes or moves. */
+  neverTouch: {
+    list: () => call<string[]>('never_touch_list'),
+    add: (path: string) => call<string[]>('never_touch_add', { path }),
+    remove: (path: string) => call<string[]>('never_touch_remove', { path }),
+  },
 };
 
 /** Calls `callback` whenever a run starts or ends, so open screens can refresh. Returns a function that stops it. */

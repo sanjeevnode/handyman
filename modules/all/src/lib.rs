@@ -6,7 +6,7 @@ use handyman_module::{Module, Registry};
 /// Every module, in the order they appear in Settings.
 pub fn all() -> Vec<Box<dyn Module>> {
     vec![
-        Box::new(handyman_mod_cleaning::Cleaning),
+        Box::new(handyman_mod_cleaning::Cleaning::new()),
         Box::new(handyman_mod_dev_cleaning::DevCleaning),
         Box::new(handyman_mod_organising::Organising),
         Box::new(handyman_mod_power::Power),

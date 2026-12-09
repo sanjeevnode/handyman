@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+handyman-win.workspace = true
 
 [lints]
 workspace = true

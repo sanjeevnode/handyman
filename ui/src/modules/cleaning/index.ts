@@ -14,8 +14,8 @@ export const cleaning: UiModule = {
       phrase: (s) => `clear the Temp folder (files older than ${days(s, 2)} days)`,
     },
     clearWindowsTemp: {
-      fields: [{ key: 'olderThanDays', type: 'days', label: 'Only files older than', default: 2 }],
-      phrase: (s) => `clear the Windows Temp folder (files older than ${days(s, 2)} days)`,
+      fields: [{ key: 'olderThanDays', type: 'days', label: 'Only files older than', default: 7 }],
+      phrase: (s) => `clear the Windows Temp folder (files older than ${days(s, 7)} days)`,
     },
     emptyRecycleBin: {
       fields: [
@@ -27,12 +27,22 @@ export const cleaning: UiModule = {
           : 'empty the Recycle Bin',
     },
     clearOldScreenshots: {
-      fields: [{ key: 'olderThanDays', type: 'days', label: 'Screenshots older than', default: 30 }],
-      phrase: (s) => `send screenshots older than ${days(s, 30)} days to the Recycle Bin`,
+      fields: [
+        { key: 'olderThanDays', type: 'days', label: 'Screenshots older than', default: 30 },
+        {
+          key: 'folders',
+          type: 'lines',
+          label: 'Other screenshot folders, besides Pictures\\Screenshots (one per line)',
+          placeholder: 'D:\\ShareX\\Screenshots',
+          optional: true,
+        },
+      ],
+      phrase: (s) =>
+        `send screenshots older than ${days(s, 30)} days to the Recycle Bin (renamed ones stay)`,
     },
     clearOldDownloads: {
       fields: [
-        { key: 'olderThanDays', type: 'days', label: 'Files older than', default: 90 },
+        { key: 'olderThanDays', type: 'days', label: 'Files older than', default: 30 },
         {
           key: 'types',
           type: 'choices',
@@ -45,7 +55,7 @@ export const cleaning: UiModule = {
           ],
         },
       ],
-      phrase: (s) => `send old Downloads older than ${days(s, 90)} days to the Recycle Bin`,
+      phrase: (s) => `send Downloads older than ${days(s, 30)} days to the Recycle Bin`,
     },
   },
 };

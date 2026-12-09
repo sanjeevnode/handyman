@@ -260,5 +260,6 @@ const emptyRun = {
   finishedAt: null,
   outcome: null,
   freedBytes: 0,
+  changedBytes: 0,
   summary: null,
 } as const;
