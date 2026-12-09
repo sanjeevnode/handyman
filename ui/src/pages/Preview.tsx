@@ -207,23 +207,27 @@ export function Preview({ taskId }: { taskId: number }) {
             <h2 className="m-0 text-body font-semibold">{plan.steps.map((s) => s.name).join(', ')}</h2>
             <span className="text-caption text-muted">Biggest first · untick to keep</span>
           </div>
-          {shown.map((item, index) => (
-            <ItemRow
-              key={item.path ? rowKey(item) : index}
-              item={item}
-              kept={!!item.path && kept.has(rowKey(item))}
-              isProtected={!!item.path && protectedPaths.has(item.path)}
-              onKeep={(yes) => item.path && keep([rowKey(item)], yes)}
-              onNeverTouch={item.path && item.stepType !== 'emptyRecycleBin' ? () => void neverTouch(item.path!) : undefined}
-            />
-          ))}
-          {!showAll && hidden.length > 0 && (
-            <div className="flex items-center justify-between px-4 py-2.5">
+          <div className="max-h-[min(55vh,520px)] overflow-y-auto">
+            {shown.map((item, index) => (
+              <ItemRow
+                key={item.path ? rowKey(item) : index}
+                item={item}
+                kept={!!item.path && kept.has(rowKey(item))}
+                isProtected={!!item.path && protectedPaths.has(item.path)}
+                onKeep={(yes) => item.path && keep([rowKey(item)], yes)}
+                onNeverTouch={item.path && item.stepType !== 'emptyRecycleBin' ? () => void neverTouch(item.path!) : undefined}
+              />
+            ))}
+          </div>
+          {hidden.length > 0 && (
+            <div className="flex items-center justify-between border-t border-line px-4 py-2.5">
               <span className="text-caption text-muted">
-                {hidden.length} smaller {hidden.length === 1 ? 'item' : 'items'}, {size(hidden.reduce((s, i) => s + i.bytes, 0))}
+                {showAll
+                  ? `All ${items.length} items. The list scrolls.`
+                  : `${hidden.length} smaller ${hidden.length === 1 ? 'item' : 'items'}, ${size(hidden.reduce((s, i) => s + i.bytes, 0))}`}
               </span>
-              <Button size="sm" variant="quiet" onClick={() => setShowAll(true)}>
-                Show all
+              <Button size="sm" variant="quiet" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${items.length}`}
               </Button>
             </div>
           )}
@@ -235,17 +239,19 @@ export function Preview({ taskId }: { taskId: number }) {
           <h2 className="m-0 flex items-center gap-1.5 text-body font-semibold">
             <TriangleAlert className="size-4 text-warn" /> Left alone: {skipped.length}
           </h2>
-          {shownSkipped.map((item, index) => (
-            <span key={index} className="text-caption text-soft">
-              <span data-selectable className="font-mono text-code">
-                {item.path ?? 'An item'}
-              </span>{' '}
-              · {item.why}
-            </span>
-          ))}
-          {!showAllSkipped && skipped.length > FIRST_SKIPPED && (
-            <Button size="sm" variant="quiet" className="self-start" onClick={() => setShowAllSkipped(true)}>
-              Show all {skipped.length}
+          <div className="flex max-h-60 flex-col gap-1.5 overflow-y-auto">
+            {shownSkipped.map((item, index) => (
+              <span key={index} className="text-caption text-soft">
+                <span data-selectable className="font-mono text-code">
+                  {item.path ?? 'An item'}
+                </span>{' '}
+                · {item.why}
+              </span>
+            ))}
+          </div>
+          {skipped.length > FIRST_SKIPPED && (
+            <Button size="sm" variant="quiet" className="self-start" onClick={() => setShowAllSkipped(!showAllSkipped)}>
+              {showAllSkipped ? 'Show fewer' : `Show all ${skipped.length}`}
             </Button>
           )}
         </Card>
@@ -253,7 +259,8 @@ export function Preview({ taskId }: { taskId: number }) {
 
       {problem && <p className="m-0 text-danger-text">{problem}</p>}
 
-      <footer className="flex items-center gap-2">
+      {/* Stays in view at the foot of the window however long the page is. The main area has 24px padding, which a sticky edge counts from, so it sits 24px lower to cover it. */}
+      <footer className="sticky -bottom-6 -mb-6 flex items-center gap-2 border-t border-line bg-page py-3">
         {items.length > 0 ? (
           <Button variant={forever.length > 0 ? 'danger' : 'main'} disabled={working || included.length === 0} onClick={() => void approve()}>
             {working ? 'Working…' : action}

@@ -141,7 +141,10 @@ export function TaskEditor({ taskId }: { taskId: number | null }) {
         </div>
       </Section>
 
-      <Section title="If" caption="Only go ahead when these are true. When you run it yourself, they're not checked.">
+      <Section
+        title="If"
+        caption="Optional. Tick any that must be true before it starts on its own. Running it yourself skips them."
+      >
         <ConditionsForm conditions={draft.if} showProjects={hasProjects} onChange={(conditions) => update({ if: conditions })} />
       </Section>
 
@@ -327,62 +330,66 @@ function ConditionsForm({
       <Checkbox checked={!!find(conditions, 'pluggedIn')} onCheckedChange={(on) => toggle('pluggedIn', on, () => ({ type: 'pluggedIn' }))}>
         The PC is plugged in
       </Checkbox>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* A condition's boxes show only once it is ticked, so the ones that are off don't look like settings to fill in. */}
+      <div className="flex min-h-8 flex-wrap items-center gap-2">
         <Checkbox checked={!!idle} onCheckedChange={(on) => toggle('idleFor', on, () => ({ type: 'idleFor', minutes: 10 }))}>
-          I haven't used the PC for
+          {idle ? "I haven't used the PC for" : "I haven't used the PC for a while"}
         </Checkbox>
-        <Input
-          type="number"
-          aria-label="Idle minutes"
-          className="w-[72px]"
-          disabled={!idle}
-          value={idle?.minutes ?? 10}
-          onChange={(e) => idle && replace({ type: 'idleFor', minutes: number(e.target.value) })}
-        />
-        <span>minutes</span>
+        {idle && (
+          <>
+            <Input
+              type="number"
+              aria-label="Idle minutes"
+              className="w-[72px]"
+              value={idle.minutes}
+              onChange={(e) => replace({ type: 'idleFor', minutes: number(e.target.value) })}
+            />
+            <span>minutes</span>
+          </>
+        )}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-h-8 flex-wrap items-center gap-2">
         <Checkbox
           checked={!!space}
           onCheckedChange={(on) => toggle('freeSpaceBelow', on, () => ({ type: 'freeSpaceBelow', drive: 'C:', gb: 20 }))}
         >
-          Drive
+          {space ? 'Drive' : 'A drive is low on space'}
         </Checkbox>
-        <Input
-          aria-label="Drive"
-          className="w-[56px]"
-          disabled={!space}
-          value={space?.drive ?? 'C:'}
-          onChange={(e) => space && replace({ ...space, drive: e.target.value })}
-        />
-        <span>has less than</span>
-        <Input
-          type="number"
-          aria-label="Gigabytes free"
-          className="w-[72px]"
-          disabled={!space}
-          value={space?.gb ?? 20}
-          onChange={(e) => space && replace({ ...space, gb: number(e.target.value) })}
-        />
-        <span>GB free</span>
+        {space && (
+          <>
+            <Input aria-label="Drive" className="w-[56px]" value={space.drive} onChange={(e) => replace({ ...space, drive: e.target.value })} />
+            <span>has less than</span>
+            <Input
+              type="number"
+              aria-label="Gigabytes free"
+              className="w-[72px]"
+              value={space.gb}
+              onChange={(e) => replace({ ...space, gb: number(e.target.value) })}
+            />
+            <span>GB free</span>
+          </>
+        )}
       </div>
       {showProjects && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-h-8 flex-wrap items-center gap-2">
           <Checkbox
             checked={!!projects}
             onCheckedChange={(on) => toggle('projectNotChangedFor', on, () => ({ type: 'projectNotChangedFor', days: 14 }))}
           >
-            Only projects I haven't changed for
+            {projects ? "Only projects I haven't changed for" : "Only projects I haven't changed for a while"}
           </Checkbox>
-          <Input
-            type="number"
-            aria-label="Days unchanged"
-            className="w-[72px]"
-            disabled={!projects}
-            value={projects?.days ?? 14}
-            onChange={(e) => projects && replace({ type: 'projectNotChangedFor', days: number(e.target.value) })}
-          />
-          <span>days</span>
+          {projects && (
+            <>
+              <Input
+                type="number"
+                aria-label="Days unchanged"
+                className="w-[72px]"
+                value={projects.days}
+                onChange={(e) => replace({ type: 'projectNotChangedFor', days: number(e.target.value) })}
+              />
+              <span>days</span>
+            </>
+          )}
         </div>
       )}
     </div>

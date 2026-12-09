@@ -192,6 +192,8 @@ function samplePlan(task: TaskView): TaskPlan {
       ['npm-cache-tmp', 96 * MB, 3],
       ['chrome_installer.log', 2 * MB, 9],
       ['vs_setup_bootstrapper_202611.json', 41_000, 22],
+      // A real Temp folder has a long tail of small leftovers, so the preview's long list can be tried here.
+      ...Array.from({ length: 60 }, (_, i): [string, number, number] => [`tomcat.${9_000_000_000 + i * 7919}.8080`, (i % 9) * 4096 + 512, 1 + (i % 3)]),
     ];
     return {
       ...base,
