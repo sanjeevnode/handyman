@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 pub use conditions::{Machine, unmet_condition};
 pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
-pub use plan::{PlannedStep, TaskPlan, plan_recipe};
+pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use run::{RunRequest, RunResult, Runner};
 pub use saved::{
     add_never_touch, module_is_on, modules_on, never_touch_list, never_touch_rules, remove_never_touch, save_task,

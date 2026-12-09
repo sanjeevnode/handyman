@@ -86,6 +86,9 @@ export type TaskView = {
 
 export type Change = 'deleteForever' | 'toRecycleBin' | 'move' | 'closeApp' | 'runCommand' | 'power';
 
+/** An item unticked in a preview, to leave as it is. */
+export type Kept = { path: string; modified: string | null };
+
 export type PlanItem = {
   change: Change;
   path: string | null;

@@ -1,10 +1,8 @@
 //! Commands for tasks, runs and the activity log.
 
-use std::path::PathBuf;
-
 use handyman_engine::{
-    RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe, save_task,
-    set_task_enabled,
+    Kept, RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, never_touch_rules, plan_recipe,
+    save_task, set_task_enabled,
 };
 use handyman_scheduler::next_after;
 use handyman_store::{ActivityRow, RunRow, Store, TaskRow, Timestamp};
@@ -128,9 +126,9 @@ pub fn task_set_enabled(state: State<'_, AppState>, id: i64, enabled: bool) -> A
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Approval {
-    /// Paths the user unticked, to leave as they are.
+    /// Items the user unticked, to leave as they are.
     #[serde(default)]
-    keep: Vec<PathBuf>,
+    keep: Vec<Kept>,
 }
 
 /// Runs a task now and waits for the result. With `approve`, acts on the preview the user

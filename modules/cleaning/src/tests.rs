@@ -354,6 +354,15 @@ fn days_are_optional_but_not_zero() {
     assert!(check(r#"{"type":"clearTemp"}"#).is_ok());
     assert!(check(r#"{"type":"emptyRecycleBin","olderThanDays":30}"#).is_ok());
     assert!(check(r#"{"type":"emptyRecycleBin","olderThanDays":0}"#).is_err());
+    assert!(check(r#"{"type":"clearTemp","olderThanDays":5000000}"#).is_err());
+}
+
+#[test]
+fn a_cutoff_before_the_earliest_time_clears_nothing() {
+    // Saved before the limit, or written by hand: it must not crash the run.
+    let now = Timestamp::now();
+    assert_eq!(super::days_before(now, u32::MAX), Timestamp::MIN);
+    assert!(super::cutoff(now, u32::MAX) <= std::time::SystemTime::UNIX_EPOCH);
 }
 
 #[test]

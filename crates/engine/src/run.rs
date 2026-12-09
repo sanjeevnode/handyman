@@ -446,7 +446,7 @@ mod tests {
 
         // A file that arrives after the preview isn't in the approved plan.
         let late = make_files(dir.path(), &[("late.tmp", 5)]);
-        plan.keep(&[files[2].clone()]);
+        plan.keep(&[crate::Kept::path(&files[2])]);
         let request = RunRequest {
             approved: Some(plan),
             ..RunRequest::new(task.id, StartedBy::Button)

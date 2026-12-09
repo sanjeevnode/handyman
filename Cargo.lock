@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "handyman"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-engine",
  "handyman-module",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-safety",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-cleaning"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-ops",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-custom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-dev-cleaning"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-organising"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-power"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-shortcuts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-mod-ssh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-module",
  "handyman-tasks",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-module"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-safety",
  "handyman-tasks",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-modules"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-mod-cleaning",
  "handyman-mod-custom",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-ops"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-safety",
  "handyman-scan",
@@ -1549,14 +1549,14 @@ dependencies = [
 
 [[package]]
 name = "handyman-safety"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-win",
 ]
 
 [[package]]
 name = "handyman-scan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-safety",
  "tempfile",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-scheduler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "handyman-tasks",
  "jiff 1.1.1",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff 1.1.1",
  "rusqlite",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-tasks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "handyman-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tempfile",
  "windows 0.101.0",

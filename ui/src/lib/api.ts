@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 
 import * as browser from '@/lib/browser';
 import { inApp } from '@/lib/tauri';
-import type { ActivityRow, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
+import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
 
 /** Calls the background part, or the stand-in when the screens are opened in a plain browser. */
 function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -17,8 +17,8 @@ export const api = {
   save: (id: number | null, recipe: Recipe) => call<TaskView>('task_save', { id, recipe }),
   remove: (id: number) => call<void>('task_delete', { id }),
   setEnabled: (id: number, enabled: boolean) => call<TaskView>('task_set_enabled', { id, enabled }),
-  /** Runs a task now. With `approve`, acts on the preview just shown, less the paths in `keep`. */
-  run: (id: number, options: { approve?: { keep: string[] }; confirmed?: boolean } = {}) =>
+  /** Runs a task now. With `approve`, acts on the preview just shown, less the items in `keep`. */
+  run: (id: number, options: { approve?: { keep: Kept[] }; confirmed?: boolean } = {}) =>
     call<RunResult>('task_run', { id, approve: options.approve ?? null, confirmed: options.confirmed ?? null }),
   preview: (id: number) => call<TaskPlan>('task_preview', { id }),
   waitingPreview: (id: number) => call<TaskPlan | null>('task_waiting_preview', { id }),

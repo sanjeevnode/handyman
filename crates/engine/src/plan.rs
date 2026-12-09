@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use handyman_module::{Guard, NeverTouch, Registry, SkippedItem, StepError, StepPlan, StopFlag, WorkContext};
 use handyman_store::Timestamp;
 use handyman_tasks::{Recipe, Step};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{EngineError, Result};
 
@@ -37,6 +37,30 @@ pub struct TaskPlan {
     pub warning: Option<String>,
 }
 
+/// An item the user unticked in a preview. `modified` tells apart two items with the same
+/// path, such as a file deleted twice that is in the Recycle Bin twice.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub modified: Option<Timestamp>,
+}
+
+impl Kept {
+    /// Every item at `path`.
+    pub fn path(path: impl Into<PathBuf>) -> Self {
+        Kept {
+            path: path.into(),
+            modified: None,
+        }
+    }
+
+    fn matches(&self, item: &handyman_module::PlanItem) -> bool {
+        item.path.as_ref() == Some(&self.path) && (self.modified.is_none() || self.modified == item.modified)
+    }
+}
+
 impl TaskPlan {
     pub fn item_count(&self) -> usize {
         self.steps.iter().map(|step| step.plan.items.len()).sum()
@@ -62,11 +86,11 @@ impl TaskPlan {
 
     /// Leaves out the items at these paths, the ones the user unticked in the preview.
     /// They are listed as skipped instead, so the activity log says why they stayed.
-    pub fn keep(&mut self, paths: &[PathBuf]) {
+    pub fn keep(&mut self, unticked: &[Kept]) {
         for step in &mut self.steps {
             let (kept, rest) = std::mem::take(&mut step.plan.items)
                 .into_iter()
-                .partition(|item| item.path.as_ref().is_some_and(|path| paths.contains(path)));
+                .partition(|item| unticked.iter().any(|kept| kept.matches(item)));
             step.plan.items = rest;
             step.plan
                 .skipped
@@ -126,6 +150,26 @@ mod tests {
     use crate::testing::*;
 
     #[test]
+    fn an_unticked_item_is_told_apart_by_its_time() {
+        use handyman_module::{Change, PlanItem};
+        let item = |when: &str| {
+            let mut item = PlanItem::path(Change::DeleteForever, "/bin/report.docx", "Recycle Bin", 1);
+            item.modified = Some(when.parse().unwrap());
+            item
+        };
+        let (monday, friday) = (item("2026-11-02T09:00:00Z"), item("2026-11-06T09:00:00Z"));
+        let only_friday = Kept {
+            path: "/bin/report.docx".into(),
+            modified: friday.modified,
+        };
+        assert!(only_friday.matches(&friday) && !only_friday.matches(&monday));
+        assert!(Kept::path("/bin/report.docx").matches(&monday));
+        let from_ui: Kept =
+            serde_json::from_str(r#"{"path":"/bin/report.docx","modified":"2026-11-06T09:00:00Z"}"#).unwrap();
+        assert_eq!(from_ui, only_friday);
+    }
+
+    #[test]
     fn plans_without_changing_anything() {
         let (_store, registry, dir) = setup();
         let files = make_files(dir.path(), &[("a.tmp", 10), ("b.tmp", 20)]);
@@ -161,7 +205,7 @@ mod tests {
             now(),
         )
         .unwrap();
-        plan.keep(&[files[1].clone()]);
+        plan.keep(&[Kept::path(&files[1])]);
         assert_eq!((plan.item_count(), plan.total_bytes()), (1, 10));
         assert_eq!(plan.steps[0].plan.skipped[0].why, "You chose to keep this.");
     }

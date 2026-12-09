@@ -457,7 +457,7 @@ function FieldInput({ field, value, onChange }: { field: Field; value: unknown; 
           aria-label={field.label}
           className="w-[84px]"
           min={field.type === 'number' ? field.min : 1}
-          max={field.type === 'number' ? field.max : undefined}
+          max={field.type === 'number' ? field.max : 36500}
           disabled={!on && !!field.optional}
           value={on ? (value as number) : fallback}
           onChange={(e) => onChange(Math.max(1, Math.floor(Number(e.target.value) || 1)))}

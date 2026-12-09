@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use handyman_module::{NeverTouch, Registry};
+use handyman_safety::same_path;
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::Recipe;
 
@@ -43,11 +44,20 @@ pub fn set_module_on(store: &Store, id: &str, on: bool) -> std::result::Result<(
 const NEVER_TOUCH: &str = "safety.neverTouch";
 
 /// The user's never-touch list: folders and files Handyman never deletes or moves.
-pub fn never_touch_list(store: &Store) -> std::result::Result<Vec<PathBuf>, StoreError> {
-    Ok(store
-        .setting(NEVER_TOUCH)?
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default())
+///
+/// A saved list that can't be read is an error, not an empty list: running as if it were
+/// empty would touch what the user asked to protect, and saving over it would lose it.
+pub fn never_touch_list(store: &Store) -> Result<Vec<PathBuf>> {
+    match store.setting(NEVER_TOUCH)? {
+        None => Ok(Vec::new()),
+        Some(json) => serde_json::from_str(&json).map_err(|_| {
+            EngineError::Plan(
+                "Handyman can't read your Never touch list, so nothing runs until it is fixed. \
+                 Remove and add the folders again in Settings."
+                    .into(),
+            )
+        }),
+    }
 }
 
 /// Adds a path to the never-touch list. Does nothing if it is already there.
@@ -59,7 +69,7 @@ pub fn add_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
         )));
     }
     let mut list = never_touch_list(store)?;
-    if !list.iter().any(|known| known == path) {
+    if !list.iter().any(|known| same_path(known, path)) {
         list.push(path.to_path_buf());
         list.sort();
         save_never_touch(store, &list)?;
@@ -70,7 +80,7 @@ pub fn add_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
 /// Takes a path off the never-touch list.
 pub fn remove_never_touch(store: &Store, path: &Path) -> Result<Vec<PathBuf>> {
     let mut list = never_touch_list(store)?;
-    list.retain(|known| known != path);
+    list.retain(|known| !same_path(known, path));
     save_never_touch(store, &list)?;
     Ok(list)
 }
@@ -82,7 +92,7 @@ fn save_never_touch(store: &Store, list: &[PathBuf]) -> std::result::Result<(), 
 
 /// The never-touch rules for this PC: Windows' own folders, the user folder and its main
 /// folders, and the user's list.
-pub fn never_touch_rules(store: &Store) -> std::result::Result<NeverTouch, StoreError> {
+pub fn never_touch_rules(store: &Store) -> Result<NeverTouch> {
     Ok(NeverTouch::this_pc(&never_touch_list(store)?))
 }
 
@@ -194,6 +204,16 @@ mod tests {
         assert!(add_never_touch(&store, Path::new("relative")).is_err());
         remove_never_touch(&store, &photos).unwrap();
         assert!(never_touch_list(&store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_never_touch_list_that_cant_be_read_stops_runs() {
+        let (store, _registry, dir) = setup();
+        let store = store.into_inner().unwrap();
+        store.set_setting(NEVER_TOUCH, "not json").unwrap();
+        assert!(never_touch_rules(&store).is_err());
+        assert!(add_never_touch(&store, &dir.path().join("Photos")).is_err());
+        assert_eq!(store.setting(NEVER_TOUCH).unwrap().as_deref(), Some("not json"));
     }
 
     #[test]

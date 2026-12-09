@@ -193,6 +193,38 @@ impl NeverTouch {
     }
 }
 
+/// Whether two full paths name the same place, the way Windows compares them: any case,
+/// with or without the `\\?\` long-path form, and ignoring trailing dots and spaces.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    matches!((key(a), key(b)), (Some(a), Some(b)) if a == b)
+}
+
+/// The full, real path of something that exists, in the plain form people know.
+/// `fs::canonicalize` gives Windows' long-path form (`\\?\C:\Users\...`), which nobody
+/// wants to read in a preview or type into a list. Rust adds that form back by itself when
+/// a path is too long.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain_path)
+}
+
+/// Drops the `\\?\` long-path form: `\\?\C:\x` becomes `C:\x` and `\\?\UNC\host\share`
+/// becomes `\\host\share`. Other paths stay as they are.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\")
+        && rest.as_bytes().get(1) == Some(&b':')
+        && rest.as_bytes()[0].is_ascii_alphabetic()
+    {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
 /// A path as a list of lowercase parts, for comparing. `None` if it isn't a full path or
 /// has `..` in it. Trailing dots and spaces are dropped from each part, because Windows
 /// ignores them: `C:\Windows.` is `C:\Windows`.
@@ -473,6 +505,24 @@ mod tests {
     }
 
     #[cfg(not(windows))]
+    #[test]
+    fn long_path_forms_read_plainly() {
+        assert_eq!(plain_path(r"\\?\C:\Users\sam".into()), PathBuf::from(r"C:\Users\sam"));
+        assert_eq!(
+            plain_path(r"\\?\UNC\nas\share\x".into()),
+            PathBuf::from(r"\\nas\share\x")
+        );
+        assert_eq!(plain_path(r"\\?\Volume{1}\x".into()), PathBuf::from(r"\\?\Volume{1}\x"));
+        assert_eq!(plain_path("/home/sam".into()), PathBuf::from("/home/sam"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_same_place_any_way_it_is_written() {
+        assert!(same_path(Path::new(r"C:\Photos"), Path::new(r"\\?\c:\photos\")));
+        assert!(!same_path(Path::new(r"C:\Photos"), Path::new(r"C:\Photos\2024")));
+    }
+
     #[test]
     fn cloud_folders_are_found() {
         let roots = vec![PathBuf::from("/c/Users/sam/OneDrive")];

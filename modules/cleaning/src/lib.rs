@@ -14,7 +14,7 @@ use handyman_module::{
     ActionInfo, Change, Guard, ItemOutcome, Module, ModuleInfo, PlanItem, SkippedItem, StepPlan, WorkContext, settings,
 };
 use handyman_ops::{BinItem, RecycleBin, SystemRecycleBin, delete_forever};
-use handyman_safety::{cloud_folder, is_cloud_placeholder, is_partial_download, last_touched, still_being_written};
+use handyman_safety::{cloud_folder, is_cloud_placeholder, is_partial_download, last_touched, real_path};
 use handyman_tasks::Step;
 use handyman_win::KnownFolder;
 use jiff::{SignedDuration, Timestamp};
@@ -23,6 +23,9 @@ use serde::Deserialize;
 mod screenshots;
 
 pub use screenshots::{looks_like_a_capture, looks_like_a_screenshot};
+
+/// The longest "older than" a step can ask for: a hundred years.
+const MAX_DAYS: u32 = 36_500;
 
 const ACTIONS: &[ActionInfo] = &[
     ActionInfo::new("clearTemp", "Clear Temp folder", Guard::Preview),
@@ -175,6 +178,7 @@ impl Module for Cleaning {
         };
         match days {
             Some(0) => Err("\"Older than\" needs to be at least 1 day.".into()),
+            Some(days) if days > MAX_DAYS => Err(format!("\"Older than\" can be at most {MAX_DAYS} days.")),
             _ => Ok(()),
         }
     }
@@ -243,7 +247,7 @@ impl Cleaning {
     /// the newest thing inside it, so an installer that is still unpacking is left alone.
     fn plan_temp(&self, cx: &WorkContext<'_>, days: u32) -> Result<StepPlan, String> {
         let root = self.places.temp.as_ref().ok_or("Couldn't find your Temp folder.")?;
-        let root = fs::canonicalize(root).map_err(|err| format!("Couldn't open the Temp folder: {err}."))?;
+        let root = real_path(root).map_err(|err| format!("Couldn't open the Temp folder: {err}."))?;
         let cutoff = cutoff(cx.now, days);
         let entries = fs::read_dir(&root).map_err(|err| format!("Couldn't read the Temp folder: {err}."))?;
         let stop = || cx.stop.is_stopped();
@@ -280,7 +284,7 @@ impl Cleaning {
 
     /// Things deleted more than `days` ago, or everything when `days` is not set.
     fn plan_recycle_bin(&self, cx: &WorkContext<'_>, days: Option<u32>) -> Result<StepPlan, String> {
-        let since = days.map(|days| cx.now - SignedDuration::from_hours(i64::from(days) * 24));
+        let since = days.map(|days| days_before(cx.now, days));
         let mut plan = StepPlan::default();
         for item in self.bin.list()? {
             if since.is_some_and(|since| item.deleted_at > since) {
@@ -307,13 +311,13 @@ impl Cleaning {
         // Each folder, and whether the user added it. ShareX's names count only there.
         let mut roots: Vec<(PathBuf, bool)> = Vec::new();
         if let Some(default) = &self.places.screenshots
-            && let Ok(root) = fs::canonicalize(default)
+            && let Ok(root) = real_path(default)
         {
             roots.push((root, false));
         }
         for folder in folders {
             let folder = expand(folder);
-            match fs::canonicalize(&folder) {
+            match real_path(&folder) {
                 Ok(root) if !roots.iter().any(|(known, _)| *known == root) => roots.push((root, true)),
                 Ok(_) => {}
                 Err(_) => plan.skipped.push(skipped(folder, "This folder isn't there.")),
@@ -345,7 +349,7 @@ impl Cleaning {
             .downloads
             .as_ref()
             .ok_or("Couldn't find your Downloads folder.")?;
-        let root = fs::canonicalize(root).map_err(|err| format!("Couldn't open the Downloads folder: {err}."))?;
+        let root = real_path(root).map_err(|err| format!("Couldn't open the Downloads folder: {err}."))?;
         let chosen: Vec<&DownloadType> = types.iter().filter_map(|kind| download_type(kind)).collect();
         let group_of = |name: &str| {
             let ending = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
@@ -438,7 +442,6 @@ fn plan_user_files(
     cutoff: SystemTime,
 ) -> Result<(), String> {
     let entries = fs::read_dir(root).map_err(|err| format!("Couldn't read {}: {err}.", root.display()))?;
-    let now = system_time(cx.now);
     for entry in entries {
         if cx.stop.is_stopped() {
             break;
@@ -461,7 +464,7 @@ fn plan_user_files(
         let refused = cx.never_touch.check(&path).err().or_else(|| {
             if is_cloud_placeholder(&meta) {
                 Some("Only in OneDrive, not on this PC, so Handyman doesn't open it.".into())
-            } else if is_partial_download(&path) || still_being_written(touched, now) {
+            } else if is_partial_download(&path) {
                 Some("Still being written.".into())
             } else {
                 None
@@ -523,7 +526,14 @@ fn download_type(kind: &str) -> Option<&'static DownloadType> {
 }
 
 fn cutoff(now: Timestamp, days: u32) -> SystemTime {
-    system_time(now - SignedDuration::from_hours(i64::from(days) * 24))
+    system_time(days_before(now, days))
+}
+
+/// `days` before `now`. Past the earliest time there is, the earliest time, which makes
+/// nothing old enough to clear.
+fn days_before(now: Timestamp, days: u32) -> Timestamp {
+    now.checked_sub(SignedDuration::from_hours(i64::from(days) * 24))
+        .unwrap_or(Timestamp::MIN)
 }
 
 /// A time out of range becomes 1970, which makes nothing old enough to clear.

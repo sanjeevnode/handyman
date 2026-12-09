@@ -307,7 +307,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       case 'task_run': {
         const task = find(id);
         const plan = previews.get(id) ?? samplePlan(task);
-        const approve = args.approve as { keep: string[] } | null;
+        const approve = args.approve as { keep: { path: string; modified: string | null }[] } | null;
         if (plan.steps.some((s) => s.guard === 'confirm') && !args.confirmed) {
           return { result: 'needsConfirm', plan } satisfies RunResult;
         }
@@ -315,7 +315,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           previews.set(id, plan);
           return { result: 'needsPreview', plan, run: null } satisfies RunResult;
         }
-        const items = plan.steps.flatMap((s) => s.items).filter((item) => !approve?.keep.includes(item.path ?? ''));
+        const items = plan.steps.flatMap((s) => s.items).filter((item) => !approve?.keep.some((kept) => kept.path === item.path && (kept.modified ?? null) === (item.modified ?? null)));
         const changedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
         const recycled = items.some((item) => item.change === 'toRecycleBin');
         task.previewApproved = true;

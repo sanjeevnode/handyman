@@ -15,6 +15,14 @@ const FIRST = 8;
 /** A plan item with the kind of step it came from. */
 type Row = PlanItem & { stepType: string };
 
+/**
+ * One item in the preview. The time tells apart two items at the same path, such as a file
+ * that is in the Recycle Bin twice.
+ */
+function rowKey(item: PlanItem) {
+  return `${item.path ?? ''}\n${item.modified ?? ''}`;
+}
+
 /** How many skipped items show before "Show all". */
 const FIRST_SKIPPED = 6;
 
@@ -49,24 +57,31 @@ export function Preview({ taskId }: { taskId: number }) {
   );
   const skipped = plan?.steps.flatMap((step) => step.skipped) ?? [];
   const warnings = [plan?.warning, ...(plan?.steps.map((step) => step.warning) ?? [])].filter(Boolean) as string[];
-  const included = items.filter((item) => !item.path || !kept.has(item.path));
+  const included = items.filter((item) => !item.path || !kept.has(rowKey(item)));
   const forever = included.filter((item) => item.change === 'deleteForever');
   const recycled = included.filter((item) => item.change === 'toRecycleBin');
   const sum = (list: Row[]) => list.reduce((total, item) => total + item.bytes, 0);
 
-  function keep(path: string, yes: boolean) {
-    const next = new Set(kept);
-    if (yes) next.add(path);
-    else next.delete(path);
-    setKept(next);
+  function keep(keys: string[], yes: boolean) {
+    setKept((current) => {
+      const next = new Set(current);
+      for (const key of keys) {
+        if (yes) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
   }
 
   async function neverTouch(path: string) {
     setProblem(null);
     try {
       await api.neverTouch.add(path);
-      setProtectedPaths(new Set(protectedPaths).add(path));
-      keep(path, true);
+      setProtectedPaths((current) => new Set(current).add(path));
+      keep(
+        items.filter((item) => item.path === path).map(rowKey),
+        true,
+      );
     } catch (error) {
       setProblem(errorText(error));
     }
@@ -83,7 +98,10 @@ export function Preview({ taskId }: { taskId: number }) {
     setWorking(true);
     setProblem(null);
     try {
-      const result = await api.run(taskId, { approve: { keep: [...kept] } });
+      const unticked = items
+        .filter((item) => item.path && kept.has(rowKey(item)))
+        .map((item) => ({ path: item.path!, modified: item.modified ?? null }));
+      const result = await api.run(taskId, { approve: { keep: unticked } });
       if (result.result === 'recorded') setDone(result.run);
       else setProblem('It still needs your answer. Open the task again.');
     } catch (error) {
@@ -191,11 +209,11 @@ export function Preview({ taskId }: { taskId: number }) {
           </div>
           {shown.map((item, index) => (
             <ItemRow
-              key={`${item.path ?? index}-${item.modified ?? ''}`}
+              key={item.path ? rowKey(item) : index}
               item={item}
-              kept={!!item.path && kept.has(item.path)}
+              kept={!!item.path && kept.has(rowKey(item))}
               isProtected={!!item.path && protectedPaths.has(item.path)}
-              onKeep={(yes) => item.path && keep(item.path, yes)}
+              onKeep={(yes) => item.path && keep([rowKey(item)], yes)}
               onNeverTouch={item.path && item.stepType !== 'emptyRecycleBin' ? () => void neverTouch(item.path!) : undefined}
             />
           ))}

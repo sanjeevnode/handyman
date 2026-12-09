@@ -75,6 +75,21 @@ cargo test --workspace
 
 You can also work on the screens in a normal browser with `npm run ui:dev` (http://localhost:1420). There they talk to a stand-in with a few sample tasks (`ui/src/lib/browser.ts`), and things that need the app, like Start with Windows, are turned off.
 
+## Making a release
+
+1. Change the version in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`.
+2. Merge to `main`, then tag that commit and push the tag:
+
+```bash
+git tag v0.2.0
+```
+
+```bash
+git push origin v0.2.0
+```
+
+The **Release** workflow builds the installer on Windows, runs the tests, and publishes `Handyman-<version>-setup.exe` with its SHA-256 on the Releases page. Versions before 1.0 are marked as pre-releases. If the tag and the version don't match, it stops and says so.
+
 ## How the code is laid out
 
 Handyman is built from **modules**. Each feature area is one module, and every module has the same shape: a Rust crate in `modules/` that lists the task actions it owns and checks their settings, and a folder in `ui/src/modules/` that adds its screens. Modules plug into a shared core and never into each other. Each one can be turned off in **Settings → Modules**: its screens and shortcuts hide, and tasks that use it pause.
