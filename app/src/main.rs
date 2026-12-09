@@ -16,6 +16,7 @@ mod machine;
 mod memory;
 mod pause;
 mod shortcuts;
+mod ssh;
 mod tasks;
 mod timer;
 mod tray;
@@ -80,6 +81,7 @@ fn main() {
             let _ = open_main_window(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -177,6 +179,20 @@ fn main() {
             pause::pause_set,
             memory::memory_overview,
             memory::memory_close,
+            ssh::ssh_overview,
+            ssh::ssh_github_create,
+            ssh::ssh_github_use,
+            ssh::ssh_copy_public_key,
+            ssh::ssh_open_github,
+            ssh::ssh_test,
+            ssh::ssh_trust,
+            ssh::ssh_server_save,
+            ssh::ssh_server_remove,
+            ssh::ssh_open_terminal,
+            ssh::ssh_add_to_agent,
+            ssh::ssh_agent_on,
+            ssh::ssh_git_use_windows,
+            ssh::ssh_pick_pem,
         ])
         .build(tauri::generate_context!())
         .expect("Handyman could not start");

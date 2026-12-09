@@ -184,3 +184,30 @@ export type AppLists = { neverClose: string[]; alsoClose: string[] };
 
 export type MemoryApp = { name: string; exe: string; bytes: number; processes: number; open: boolean; kept: boolean };
 export type MemoryView = { total: number; used: number; apps: MemoryApp[] };
+
+/** Windows' SSH agent service. */
+export type SshAgent = 'running' | 'stopped' | 'disabled' | 'missing';
+
+/** A key as the SSH screen shows it. Never the private key. */
+export type SshKey = { path: string; publicKey: string; fingerprint: string; art: string };
+
+/** A server Handyman added to the SSH config. */
+export type SshServer = { name: string; hostName: string; user: string; port: number; identityFile: string; keyFound: boolean };
+
+export type SshOverview = {
+  tools: { openssh: boolean; agent: SshAgent; git: boolean; gitUsesWindowsSsh: boolean };
+  /** `theirs`: the user's own github.com entry, left alone. `existing`: keys already in .ssh. */
+  github: { key: SshKey | null; theirs: boolean; existing: string[] };
+  servers: SshServer[];
+  /** The SSH config file. */
+  config: string;
+};
+
+/** The Add server form. `copy`: copy the PEM into .ssh\keys, or use it where it is. */
+export type SshServerForm = { name: string; hostName: string; user: string; port: number; pem: string; copy: boolean };
+
+/** How a connection test went. `published`: for GitHub, whether its key matches GitHub's published one. */
+export type SshTest =
+  | { result: 'connected'; account: string | null }
+  | { result: 'needsTrust'; host: string; fingerprints: string[]; published: boolean | null }
+  | { result: 'failed'; message: string };

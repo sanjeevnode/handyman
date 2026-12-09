@@ -15,6 +15,11 @@ import type {
   RunResult,
   RunRow,
   ShortcutView,
+  SshKey,
+  SshOverview,
+  SshServer,
+  SshServerForm,
+  SshTest,
   StuckAnswer,
   TaskPlan,
   TaskView,
@@ -99,6 +104,25 @@ export const api = {
   appLists: {
     get: () => call<AppLists>('app_lists_get'),
     set: (lists: AppLists) => call<AppLists>('app_lists_set', { lists }),
+  },
+  /** The SSH screen (app/src/ssh.rs). */
+  ssh: {
+    overview: () => call<SshOverview>('ssh_overview'),
+    githubCreate: (email: string, passphrase: string) => call<SshKey>('ssh_github_create', { email, passphrase }),
+    githubUse: (path: string) => call<SshKey>('ssh_github_use', { path }),
+    copyPublicKey: () => call<null>('ssh_copy_public_key'),
+    openGithub: () => call<null>('ssh_open_github'),
+    /** Tests a server, or GitHub with "github.com". */
+    test: (name: string) => call<SshTest>('ssh_test', { name }),
+    trust: (name: string, fingerprints: string[]) => call<SshTest>('ssh_trust', { name, fingerprints }),
+    save: (server: SshServerForm, original: string | null) => call<SshServer[]>('ssh_server_save', { server, original }),
+    remove: (name: string, deleteKey: boolean) => call<SshServer[]>('ssh_server_remove', { name, deleteKey }),
+    openTerminal: (name: string) => call<null>('ssh_open_terminal', { name }),
+    addToAgent: () => call<null>('ssh_add_to_agent'),
+    agentOn: () => call<null>('ssh_agent_on'),
+    gitUseWindows: () => call<null>('ssh_git_use_windows'),
+    /** Windows' Open box for a PEM file. Null when closed. */
+    pickPem: () => call<string | null>('ssh_pick_pem'),
   },
   /** Whether the first-run setup is done. */
   setupDone: () => call<boolean>('setup_state'),

@@ -15,6 +15,9 @@ import type {
   RunResult,
   RunRow,
   ShortcutView,
+  SshOverview,
+  SshServer,
+  SshServerForm,
   TaskPlan,
   TaskView,
   Trigger,
@@ -321,6 +324,39 @@ const POWER: [string, string][] = [
 ];
 let timerAt: string | null = null;
 let pause: PauseView = { how: null, until: null };
+const ART = [
+  '+--[ED25519 256]--+',
+  '|        .o+=*o.  |',
+  '|       . +=B.+   |',
+  '|      . o.O.* .  |',
+  '|       + =.B o   |',
+  '|      . S =.+    |',
+  '|       o + o.o   |',
+  '|      . . =...   |',
+  '|       . o.oE    |',
+  '|        ..o.     |',
+  '+----[SHA256]-----+',
+].join('\n');
+const ssh: SshOverview = {
+  tools: { openssh: true, agent: 'disabled', git: true, gitUsesWindowsSsh: false },
+  github: {
+    key: {
+      path: 'C:\\Users\\you\\.ssh\\id_ed25519_github',
+      publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK3m7Jd0vQ9yFz1p4sXwL2uB8rT6eYhN0cG5aVqMx1Rk you@example.com',
+      fingerprint: 'ED25519 SHA256:7q2Hk1mB9xJcP0vYdL4tR8sWn3eF6gZaU5oQiKbM2Ns',
+      art: ART,
+    },
+    theirs: false,
+    existing: [],
+  },
+  servers: [
+    { name: 'prod-api', hostName: '203.0.113.10', user: 'ubuntu', port: 22, identityFile: '~/.ssh/keys/prod-api.pem', keyFound: true },
+    { name: 'staging', hostName: 'staging.example.com', user: 'ec2-user', port: 2222, identityFile: '~/.ssh/keys/staging.pem', keyFound: true },
+  ],
+  config: 'C:\\Users\\you\\.ssh\\config',
+};
+const trusted = new Set<string>(['github.com', 'prod-api']);
+
 let appLists: AppLists = { neverClose: ['onenote.exe'], alsoClose: ['slack.exe', 'steam.exe'] };
 const appKeys: Record<string, string | null> = {};
 const APP_SHORTCUTS: [string, string, string][] = [
@@ -785,6 +821,56 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         setTimeout(changed);
         return { result: 'recorded', run } satisfies RunResult;
       }
+      case 'ssh_overview':
+        return ssh;
+      case 'ssh_github_create':
+      case 'ssh_github_use':
+        return ssh.github.key;
+      case 'ssh_copy_public_key':
+      case 'ssh_open_github':
+      case 'ssh_open_terminal':
+      case 'ssh_add_to_agent':
+        return null;
+      case 'ssh_agent_on':
+        ssh.tools.agent = 'running';
+        return null;
+      case 'ssh_git_use_windows':
+        ssh.tools.gitUsesWindowsSsh = true;
+        return null;
+      case 'ssh_pick_pem':
+        return 'C:\\Users\\you\\Downloads\\lab-key.pem';
+      case 'ssh_test': {
+        const name = args.name as string;
+        if (!trusted.has(name)) {
+          const server = ssh.servers.find((s) => s.name === name);
+          return { result: 'needsTrust', host: server?.hostName ?? name, fingerprints: ['ED25519 SHA256:Xh2bQ8f4vNw1cZ0pJr7LkT9mYs3uE6aGdH5iKoP2qVc'], published: null };
+        }
+        return name === 'github.com' ? { result: 'connected', account: 'your-name' } : name === 'staging'
+          ? { result: 'failed', message: "The server didn't answer. Check the IP, the port, and that the server's firewall lets you in." }
+          : { result: 'connected', account: null };
+      }
+      case 'ssh_trust':
+        trusted.add(args.name as string);
+        return { result: 'connected', account: null };
+      case 'ssh_server_save': {
+        const form = args.server as SshServerForm;
+        const original = args.original as string | null;
+        const server: SshServer = {
+          name: form.name,
+          hostName: form.hostName,
+          user: form.user,
+          port: form.port,
+          identityFile: form.copy ? `~/.ssh/keys/${form.name}.pem` : form.pem.replaceAll('\\', '/'),
+          keyFound: true,
+        };
+        const at = ssh.servers.findIndex((s) => s.name === (original ?? form.name));
+        if (at >= 0) ssh.servers[at] = server;
+        else ssh.servers.push(server);
+        return ssh.servers;
+      }
+      case 'ssh_server_remove':
+        ssh.servers = ssh.servers.filter((s) => s.name !== args.name);
+        return ssh.servers;
       case 'app_lists_get':
         return appLists;
       case 'app_lists_set':

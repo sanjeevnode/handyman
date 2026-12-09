@@ -1,8 +1,19 @@
 //! SSH helpers: a GitHub key, and servers from PEM files. Feature list section 1.5.
-//! Works from phase 6.
 //!
 //! This module adds a screen, not task actions: setting up a key or a server is something
-//! you do once, by hand.
+//! you do once, by hand. It uses the SSH tools built into Windows (`ssh`, `ssh-keygen`,
+//! `ssh-keyscan`, `ssh-add`) and changes only Handyman's own marked entries in the SSH
+//! config, after backing it up. Private keys are never read or shown.
+
+pub mod config;
+mod helper;
+mod output;
+mod tools;
+
+pub use helper::{
+    Agent, GITHUB_NEW_KEY_PAGE, Github, Key, Overview, Server, ServerForm, SshHelper, Test, Tools, agent_turn_on,
+    check_pem, copy_text, git_use_windows_ssh, open_github_page,
+};
 
 use handyman_module::{ActionInfo, Module, ModuleInfo};
 use handyman_tasks::Step;
