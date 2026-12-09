@@ -386,7 +386,7 @@ fn the_ready_made_task_uses_the_code_folders_found() {
     let s = Setup::new();
     let module = DevCleaning::with(Places {
         code_folders: vec![s.path("Projects")],
-        cloud_roots: Vec::new(),
+        ..Places::default()
     });
     let recipe = &module.ready_made()[0];
     assert_eq!(recipe.builtin.as_deref(), Some("clean-project-folders"));
@@ -417,4 +417,359 @@ fn suggests_code_folders_that_are_there() {
         found,
         ["home/source/repos", "home/AndroidStudioProjects", "drive/Projects"]
     );
+}
+
+fn no_programs() -> Vec<Program> {
+    Vec::new()
+}
+
+fn program(pid: u32, exe: &str) -> Program {
+    Program {
+        pid,
+        exe: exe.into(),
+        path: None,
+        memory: 0,
+    }
+}
+
+/// Plans and acts on one step with `module`, the way the engine does.
+fn run_step(module: &DevCleaning, json: &str) -> (StepPlan, Vec<(usize, ItemOutcome)>) {
+    let step: Step = serde_json::from_str(json).unwrap();
+    module.check_step(&step).unwrap();
+    let stop = StopFlag::new();
+    let never_touch = NeverTouch::empty();
+    let cx = context(&stop, &never_touch, &[]);
+    let plan = module.plan(&step, &cx).unwrap();
+    let mut outcomes = Vec::new();
+    module
+        .act(&step, &plan.items, &cx, &mut |index, outcome| {
+            outcomes.push((index, outcome))
+        })
+        .unwrap();
+    (plan, outcomes)
+}
+
+fn json_path(path: &Path) -> String {
+    serde_json::to_string(&path.display().to_string()).unwrap()
+}
+
+mod gradle_cleanup {
+    use super::*;
+    use crate::gradle::{compare_versions, dist_version, wrapper_version};
+    use std::cmp::Ordering;
+
+    const HEX_OLD: &str = "0123456789abcdef0123456789abcdef";
+    const HEX_NEW: &str = "fedcba9876543210fedcba9876543210";
+
+    fn module(s: &Setup) -> DevCleaning {
+        DevCleaning::with(Places {
+            gradle_home: Some(s.path("gradle-home")),
+            ..Places::default()
+        })
+        .with_programs(no_programs)
+    }
+
+    fn step(s: &Setup) -> String {
+        format!(r#"{{"type":"gradleCleanup","roots":[{}]}}"#, json_path(&s.path("code")))
+    }
+
+    #[test]
+    fn versions_read_and_sort_like_gradle_s() {
+        assert_eq!(compare_versions("8.10", "8.9"), Ordering::Greater);
+        assert_eq!(compare_versions("8.6-rc-1", "8.6"), Ordering::Less);
+        assert_eq!(compare_versions("7.6.4", "7.6"), Ordering::Greater);
+        assert_eq!(dist_version("gradle-8.5-bin"), Some("8.5"));
+        assert_eq!(dist_version("gradle-8.6-rc-1-all"), Some("8.6-rc-1"));
+        assert_eq!(dist_version("gradle-bin"), None);
+        assert_eq!(
+            wrapper_version(
+                "distributionBase=GRADLE_USER_HOME\ndistributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-bin.zip\n"
+            ),
+            Some("8.5".into())
+        );
+        assert_eq!(wrapper_version("distributionUrl=https\\://mirror/gradle.zip"), None);
+    }
+
+    #[test]
+    fn old_versions_go_unless_a_project_uses_them_or_they_are_the_newest() {
+        let s = Setup::new();
+        for version in ["gradle-7.4-bin", "gradle-8.5-all", "gradle-8.9-bin"] {
+            s.file(&format!("gradle-home/wrapper/dists/{version}/abc123/lib.jar"), 2000, 60);
+        }
+        s.file("gradle-home/caches/7.4/file-hashes.bin", 500, 60);
+        s.file("gradle-home/caches/8.5/file-hashes.bin", 500, 60);
+        s.file("gradle-home/caches/modules-2/files.bin", 500, 60);
+        let wrapper = s.path("code/shop-app/gradle/wrapper/gradle-wrapper.properties");
+        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        fs::write(
+            &wrapper,
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.5-all.zip\n",
+        )
+        .unwrap();
+
+        let (plan, outcomes) = run_step(&module(&s), &step(&s));
+        assert_eq!(
+            s.planned(&plan),
+            ["gradle-home/caches/7.4", "gradle-home/wrapper/dists/gradle-7.4-bin"]
+        );
+        assert!(plan.items.iter().all(|item| item.group == "Old Gradle versions"));
+        let reasons: Vec<&str> = plan.skipped.iter().map(|skipped| skipped.why.as_str()).collect();
+        assert!(
+            reasons.iter().any(|why| why.ends_with("shop-app uses Gradle 8.5.")),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.contains(&"Kept: Gradle 8.9 is the newest one here."),
+            "{reasons:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, outcome)| matches!(outcome, ItemOutcome::Done { .. }))
+        );
+        assert!(!s.path("gradle-home/wrapper/dists/gradle-7.4-bin").exists());
+        assert!(!s.path("gradle-home/caches/7.4").exists());
+        assert!(s.path("gradle-home/wrapper/dists/gradle-8.5-all").exists());
+        assert!(s.path("gradle-home/wrapper/dists/gradle-8.9-bin").exists());
+        assert!(s.path("gradle-home/caches/modules-2/files.bin").exists());
+    }
+
+    #[test]
+    fn old_build_cache_entries_and_daemon_logs_go() {
+        let s = Setup::new();
+        let old_entry = s.file(&format!("gradle-home/caches/build-cache-1/{HEX_OLD}"), 3000, 40);
+        let new_entry = s.file(&format!("gradle-home/caches/build-cache-1/{HEX_NEW}"), 3000, 1);
+        let lock = s.file("gradle-home/caches/build-cache-1/build-cache-1.lock", 10, 40);
+        let properties = s.file("gradle-home/caches/build-cache-1/gc.properties", 10, 40);
+        let old_log = s.file("gradle-home/daemon/8.5/daemon-111.out.log", 700, 10);
+        let new_log = s.file("gradle-home/daemon/8.5/daemon-222.out.log", 700, 1);
+        let registry = s.file("gradle-home/daemon/8.5/registry.bin", 10, 10);
+
+        let (plan, outcomes) = run_step(&module(&s), &step(&s));
+        let shown: Vec<(&str, &str, u64)> = plan
+            .items
+            .iter()
+            .map(|item| (item.group.as_str(), item.detail.as_deref().unwrap(), item.bytes))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Build cache", "1 entry older than 30 days", 3000),
+                ("Daemon logs", "1 log older than 7 days", 700),
+            ]
+        );
+        assert_eq!(
+            outcomes,
+            [
+                (0, ItemOutcome::Done { freed: 3000 }),
+                (1, ItemOutcome::Done { freed: 700 })
+            ]
+        );
+        assert!(!old_entry.exists() && !old_log.exists());
+        for kept in [new_entry, lock, properties, new_log, registry] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+    }
+
+    #[test]
+    fn gradle_s_files_are_left_alone_while_android_studio_or_a_daemon_runs() {
+        fn studio() -> Vec<Program> {
+            vec![program(9, "studio64.exe")]
+        }
+        fn daemon() -> Vec<Program> {
+            vec![program(4120, "java.exe")]
+        }
+        fn other_java() -> Vec<Program> {
+            vec![program(77, "java.exe")]
+        }
+        let s = Setup::new();
+        s.file("gradle-home/wrapper/dists/gradle-7.4-bin/a/lib.jar", 2000, 60);
+        s.file("gradle-home/wrapper/dists/gradle-8.9-bin/a/lib.jar", 2000, 60);
+        s.file("gradle-home/daemon/8.9/daemon-4120.out.log", 100, 1);
+        fs::create_dir_all(s.path("code")).unwrap();
+
+        for (running, why) in [
+            (studio as fn() -> Vec<Program>, "Android Studio is open"),
+            (daemon, "A Gradle daemon is running"),
+        ] {
+            let (plan, outcomes) = run_step(&module(&s).with_programs(running), &step(&s));
+            assert!(plan.items.is_empty() && outcomes.is_empty());
+            assert!(plan.skipped[0].why.starts_with(why), "{:?}", plan.skipped);
+        }
+        // Another Java program is no reason to wait.
+        let (plan, _) = run_step(&module(&s).with_programs(other_java), &step(&s));
+        assert_eq!(plan.items.len(), 1);
+    }
+
+    #[test]
+    fn needs_project_folders() {
+        assert_eq!(
+            check(r#"{"type":"gradleCleanup","roots":[]}"#),
+            Err("Pick at least one folder where your projects are, so the Gradle versions they use are kept.".into())
+        );
+        assert!(check(r#"{"type":"gradleCleanup","roots":["code"]}"#).is_err());
+    }
+
+    #[test]
+    fn is_a_ready_made_task_using_the_code_folders_found() {
+        let s = Setup::new();
+        let module = DevCleaning::with(Places {
+            code_folders: vec![s.path("Projects")],
+            ..Places::default()
+        });
+        let made = module.ready_made();
+        let gradle = made
+            .iter()
+            .find(|recipe| recipe.builtin.as_deref() == Some("gradle-cleanup"))
+            .unwrap();
+        assert!(!gradle.enabled);
+        assert_eq!(gradle.steps[0].kind, "gradleCleanup");
+        assert_eq!(
+            gradle.steps[0].params["roots"][0].as_str().unwrap(),
+            s.path("Projects").display().to_string()
+        );
+        assert!(module.check_step(&gradle.steps[0]).is_ok());
+        assert!(
+            made.iter()
+                .any(|recipe| recipe.builtin.as_deref() == Some("clear-package-caches"))
+        );
+    }
+}
+
+mod package_caches {
+    use super::*;
+    use crate::caches::DART_WARNING;
+
+    /// Stands in for a package manager: npm's command empties its cache, pip's fails.
+    fn pretend_tool(program: &Path, args: &[&str], _limit: Duration) -> std::io::Result<bool> {
+        let name = program.file_stem().unwrap().to_str().unwrap();
+        let local = program.parent().unwrap().parent().unwrap().join("local");
+        match (name, args) {
+            ("npm", ["cache", "clean", "--force"]) => {
+                fs::remove_dir_all(local.join("npm-cache/_cacache"))?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// A program file of that name, as Windows or other systems name it.
+    fn install(s: &Setup, windows: &str, other: &str) {
+        let name = if cfg!(windows) { windows } else { other };
+        s.file(&format!("bin/{name}"), 10, 0);
+    }
+
+    fn module(s: &Setup) -> DevCleaning {
+        DevCleaning::with(Places {
+            local_app_data: Some(s.path("local")),
+            profile: Some(s.path("home")),
+            cargo_home: Some(s.path("home/.cargo")),
+            tool_folders: vec![s.path("empty-bin"), s.path("bin")],
+            ..Places::default()
+        })
+        .with_run_tool(pretend_tool)
+    }
+
+    #[test]
+    fn each_tool_clears_its_own_cache_and_says_what_went() {
+        let s = Setup::new();
+        install(&s, "npm.cmd", "npm");
+        install(&s, "pip.exe", "pip");
+        s.file("local/npm-cache/_cacache/content-v2/sha512/aa", 5000, 3);
+        s.file("local/pip/cache/http/a", 100, 3);
+        let (plan, outcomes) = run_step(
+            &module(&s),
+            r#"{"type":"clearPackageCaches","tools":["npm","yarn","pip"]}"#,
+        );
+        let shown: Vec<(&str, u64, &str)> = plan
+            .items
+            .iter()
+            .map(|item| (item.group.as_str(), item.bytes, item.detail.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("npm", 5000, "npm cache clean --force"),
+                ("pip", 100, "pip cache purge")
+            ]
+        );
+        assert!(plan.items.iter().all(|item| item.change == Change::RunCommand));
+        assert_eq!(
+            plan.skipped[0].why,
+            "Yarn isn't installed, so there's no cache to clear."
+        );
+        assert!(!plan.ask_first);
+        assert_eq!(
+            outcomes,
+            [
+                (0, ItemOutcome::Done { freed: 5000 }),
+                (
+                    1,
+                    ItemOutcome::Failed("pip cache purge didn't finish well, or took longer than 10 minutes.".into())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn pnpm_shows_its_store_but_promises_nothing() {
+        let s = Setup::new();
+        install(&s, "pnpm.cmd", "pnpm");
+        s.file("local/pnpm/store/v3/files/00/abc", 4000, 3);
+        let step: Step = serde_json::from_str(r#"{"type":"clearPackageCaches","tools":["pnpm"]}"#).unwrap();
+        let stop = StopFlag::new();
+        let never_touch = NeverTouch::empty();
+        let plan = module(&s).plan(&step, &context(&stop, &never_touch, &[])).unwrap();
+        assert_eq!(plan.items[0].bytes, 0);
+        assert!(
+            plan.items[0]
+                .detail
+                .as_deref()
+                .unwrap()
+                .starts_with("pnpm store prune. Only packages no project uses go; the store holds 3.9 KB now.")
+        );
+    }
+
+    #[test]
+    fn dart_waits_for_a_look_every_time() {
+        let s = Setup::new();
+        install(&s, "dart.exe", "dart");
+        s.file("local/Pub/Cache/hosted/pub.dev/http-1.2.0/lib/http.dart", 900, 3);
+        let step: Step = serde_json::from_str(r#"{"type":"clearPackageCaches","tools":["dart"]}"#).unwrap();
+        let stop = StopFlag::new();
+        let never_touch = NeverTouch::empty();
+        let plan = module(&s).plan(&step, &context(&stop, &never_touch, &[])).unwrap();
+        assert!(plan.ask_first);
+        assert_eq!(plan.warning.as_deref(), Some(DART_WARNING));
+        assert_eq!(plan.items[0].group, "Dart and Flutter");
+    }
+
+    #[test]
+    fn cargo_s_old_downloaded_crates_go() {
+        let s = Setup::new();
+        let index = "home/.cargo/registry/cache/index.crates.io-6f17d22bba15001f";
+        let old = s.file(&format!("{index}/serde-1.0.200.crate"), 800, 40);
+        let new = s.file(&format!("{index}/tokio-1.38.0.crate"), 800, 2);
+        let other = s.file(&format!("{index}/.package-cache"), 10, 40);
+        let (plan, outcomes) = run_step(&module(&s), r#"{"type":"clearPackageCaches","tools":["cargo"]}"#);
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].group, "Cargo");
+        assert_eq!(
+            plan.items[0].detail.as_deref(),
+            Some("1 downloaded crate older than 30 days. Cargo downloads them again when a project needs them.")
+        );
+        assert_eq!(outcomes, [(0, ItemOutcome::Done { freed: 800 })]);
+        assert!(!old.exists() && new.exists() && other.exists());
+    }
+
+    #[test]
+    fn needs_a_known_tool_and_sensible_days() {
+        assert_eq!(
+            check(r#"{"type":"clearPackageCaches","tools":[]}"#),
+            Err("Turn on at least one package manager.".into())
+        );
+        assert!(check(r#"{"type":"clearPackageCaches","tools":["maven"]}"#).is_err());
+        assert!(check(r#"{"type":"clearPackageCaches","tools":["cargo"],"cargoOlderThanDays":0}"#).is_err());
+        assert!(check(r#"{"type":"clearPackageCaches","tools":["cargo"],"cargoOlderThanDays":60}"#).is_ok());
+    }
 }

@@ -14,14 +14,15 @@ import { inApp } from '@/lib/tauri';
 import type { TaskView } from '@/lib/types';
 
 /**
- * Ready-made tasks the setup suggests: safe for everyone, or (project folders) only
- * touching things that are made again when needed, in projects left for two weeks. The
+ * Ready-made tasks the setup suggests: safe for everyone, or (project folders, Gradle) only
+ * touching things that are made again when needed. The
  * power ones only run on their keyboard shortcut, and ask first.
  */
 const SUGGESTED = [
   'clear-temp',
   'empty-recycle-bin',
   'clean-project-folders',
+  'gradle-cleanup',
   'organise-downloads',
   'shut-down',
   'restart',

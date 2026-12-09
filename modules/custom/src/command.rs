@@ -285,7 +285,7 @@ fn command(settings: &RunCommand) -> Command {
                 "-ExecutionPolicy",
                 "Bypass",
                 "-EncodedCommand",
-                &encoded(&script),
+                &handyman_win::powershell_encoded(&script),
             ]);
             command
         }
@@ -326,32 +326,6 @@ fn command(settings: &RunCommand) -> Command {
             command
         }
     }
-}
-
-/// PowerShell's `-EncodedCommand`: the script as UTF-16, in base64.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn encoded(script: &str) -> String {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    base64(&bytes)
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn base64(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = u32::from(chunk[0]) << 16
-            | u32::from(chunk.get(1).copied().unwrap_or(0)) << 8
-            | u32::from(chunk.get(2).copied().unwrap_or(0));
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            if i <= chunk.len() {
-                out.push(LETTERS[(n >> shift & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 /// No console window flashes up.
@@ -418,17 +392,6 @@ fn end_all(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_matches_the_standard() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        // PowerShell's own example: "dir" as UTF-16.
-        assert_eq!(encoded("dir"), "ZABpAHIA");
-    }
 
     #[test]
     fn keeps_the_last_lines_and_counts_the_rest() {

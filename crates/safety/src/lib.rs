@@ -145,6 +145,17 @@ impl NeverTouch {
         self.with(path.into(), Kind::PutBack)
     }
 
+    /// The user's own entries: the never-touch list and what Undo put back. For work
+    /// done by another copy of Handyman, such as one running as administrator, which
+    /// makes its rules again from these.
+    pub fn users_entries(&self) -> Vec<PathBuf> {
+        self.areas
+            .iter()
+            .filter(|area| matches!(area.kind, Kind::Listed | Kind::PutBack))
+            .map(|area| area.shown.clone())
+            .collect()
+    }
+
     fn with(mut self, shown: PathBuf, kind: Kind) -> Self {
         if let Some(key) = key(&shown) {
             self.areas.push(Area { key, shown, kind });

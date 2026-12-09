@@ -38,7 +38,7 @@ export const MODULES: ModuleState[] = [
     on: true,
     actions: [
       { kind: 'clearTemp', name: 'Clear Temp folder', release: 'v1', guard: 'preview', needsAdmin: false },
-      { kind: 'clearWindowsTemp', name: 'Clear Windows Temp folder', release: 'v1.1', guard: 'preview', needsAdmin: true },
+      { kind: 'clearWindowsTemp', name: 'Clear Windows Temp folder', release: 'v1', guard: 'preview', needsAdmin: true },
       { kind: 'emptyRecycleBin', name: 'Empty Recycle Bin', release: 'v1', guard: 'preview', needsAdmin: false },
       { kind: 'clearOldScreenshots', name: 'Clear old screenshots', release: 'v1', guard: 'preview', needsAdmin: false },
       { kind: 'clearOldDownloads', name: 'Clear old Downloads', release: 'v1', guard: 'preview', needsAdmin: false },
@@ -52,8 +52,8 @@ export const MODULES: ModuleState[] = [
     on: true,
     actions: [
       { kind: 'cleanProjectFolders', name: 'Clean project build folders', release: 'v1', guard: 'preview', needsAdmin: false },
-      { kind: 'gradleCleanup', name: 'Gradle cleanup', release: 'v1.1', guard: 'preview', needsAdmin: false },
-      { kind: 'clearPackageCaches', name: 'Clear package manager caches', release: 'v1.1', guard: 'preview', needsAdmin: false },
+      { kind: 'gradleCleanup', name: 'Gradle cleanup', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'clearPackageCaches', name: 'Clear package manager caches', release: 'v1', guard: 'preview', needsAdmin: false },
     ],
   },
   {
@@ -134,6 +134,24 @@ const recipes: Recipe[] = [
     if: [{ type: 'projectNotChangedFor', days: 14 }, { type: 'pluggedIn' }],
     do: [{ type: 'cleanProjectFolders', roots: ['D:\\Projects', 'D:\\Work'] }],
     builtin: 'clean-project-folders',
+  },
+  {
+    format: 1,
+    name: 'Gradle cleanup',
+    enabled: true,
+    when: [{ type: 'schedule', repeat: 'monthly', days: [], time: '11:00', catchUp: true }],
+    if: [{ type: 'pluggedIn' }],
+    do: [{ type: 'gradleCleanup', roots: ['D:\\Projects', 'D:\\Work'] }],
+    builtin: 'gradle-cleanup',
+  },
+  {
+    format: 1,
+    name: 'Clear package manager caches',
+    enabled: false,
+    when: [{ type: 'schedule', repeat: 'monthly', days: [], time: '11:30', catchUp: true }],
+    if: [{ type: 'pluggedIn' }],
+    do: [{ type: 'clearPackageCaches', tools: ['npm', 'pip', 'cargo'] }],
+    builtin: 'clear-package-caches',
   },
   {
     format: 1,

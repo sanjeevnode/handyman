@@ -3,6 +3,9 @@
 
 use handyman_module::{Module, Registry};
 
+/// A job a copy of Handyman started as administrator does, such as clearing Windows Temp.
+pub use handyman_mod_cleaning::admin_job;
+
 /// Every module, in the order they appear in Settings.
 pub fn all() -> Vec<Box<dyn Module>> {
     vec![

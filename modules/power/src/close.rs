@@ -242,7 +242,7 @@ pub fn plan_everything(pc: &dyn Pc, switches: &Everything, lists: &AppLists) -> 
     StepPlan {
         items,
         skipped,
-        warning: None,
+        ..StepPlan::default()
     }
 }
 
@@ -279,7 +279,7 @@ pub fn plan_apps(pc: &dyn Pc, wanted: &[String], lists: &AppLists) -> StepPlan {
     StepPlan {
         items,
         skipped,
-        warning: None,
+        ..StepPlan::default()
     }
 }
 

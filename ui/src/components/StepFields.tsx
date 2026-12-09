@@ -63,7 +63,7 @@ export function StepFields({ step, onChange }: { step: Step; onChange: (step: St
           <span className="text-soft">What runs</span>
           <pre
             data-selectable
-            className="m-0 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap break-all text-ink"
+            className="m-0 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap [overflow-wrap:anywhere] text-ink"
           >
             {exact.lines.join('\n')}
           </pre>

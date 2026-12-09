@@ -23,6 +23,7 @@ impl Setup {
         let bin = Arc::new(FolderBin::new(dir.path().join("bin")));
         let places = Places {
             temp: Some(dir.path().join("temp")),
+            windows_temp: Some(dir.path().join("windows-temp")),
             screenshots: Some(dir.path().join("screenshots")),
             downloads: Some(dir.path().join("downloads")),
             cloud_roots: Vec::new(),
@@ -375,18 +376,6 @@ fn stop_leaves_the_rest() {
     assert!(setup.path("temp/a.log").exists());
 }
 
-#[test]
-fn windows_temp_says_it_comes_later() {
-    let setup = Setup::new();
-    let stop = StopFlag::new();
-    let never_touch = NeverTouch::empty();
-    let error = setup
-        .cleaning
-        .plan(&step(r#"{"type":"clearWindowsTemp"}"#), &context(&stop, &never_touch))
-        .unwrap_err();
-    assert!(error.contains("later version"));
-}
-
 fn check(json: &str) -> Result<(), String> {
     Setup::new().cleaning.check_step(&step(json))
 }
@@ -436,4 +425,133 @@ fn folder_variables_are_expanded() {
         PathBuf::from("%NOT_A_VARIABLE_HANDYMAN%/x")
     );
     assert_eq!(expand("50%"), PathBuf::from("50%"));
+}
+
+mod windows_temp_folder {
+    use super::*;
+    use crate::windows_temp::{Job, admin_item, run_job};
+    use handyman_win::AsAdmin;
+
+    const WINDOWS_TEMP: &str = r#"{"type":"clearWindowsTemp","olderThanDays":7}"#;
+
+    /// Stands in for Windows starting Handyman as administrator: runs the job right here.
+    fn as_admin_here(_exe: &Path, args: &[&str], _limit: Duration) -> std::io::Result<AsAdmin> {
+        assert_eq!(args[..2], [ADMIN_JOB, "clear-windows-temp"]);
+        let job_file = Path::new(args[2]);
+        let job: Job = serde_json::from_str(&fs::read_to_string(job_file)?).unwrap();
+        Ok(AsAdmin::Ended(run_job(&job.root, job_file, Timestamp::now())))
+    }
+
+    fn declined(_exe: &Path, _args: &[&str], _limit: Duration) -> std::io::Result<AsAdmin> {
+        Ok(AsAdmin::Declined)
+    }
+
+    /// Acts on the one item a Windows Temp folder Handyman can't open plans. Hands the
+    /// test folder back, so it lasts until the test ends.
+    fn act_as_admin(
+        setup: Setup,
+        as_admin: AsAdminFn,
+        never_touch: &NeverTouch,
+    ) -> (tempfile::TempDir, Vec<ItemOutcome>) {
+        let Setup { dir, cleaning, .. } = setup;
+        let cleaning = cleaning.with_as_admin(as_admin);
+        let plan = admin_item(&dir.path().join("windows-temp"), 7);
+        let stop = StopFlag::new();
+        let cx = context(&stop, never_touch);
+        let mut outcomes = Vec::new();
+        cleaning
+            .act(&step(WINDOWS_TEMP), &plan.items, &cx, &mut |index, outcome| {
+                assert_eq!(index, 0);
+                outcomes.push(outcome);
+            })
+            .unwrap();
+        (dir, outcomes)
+    }
+
+    #[test]
+    fn is_cleared_like_temp_when_handyman_can_open_it() {
+        let setup = Setup::new();
+        let old = setup.file("windows-temp/old.log", 100, 10);
+        let new = setup.file("windows-temp/new.log", 100, 1);
+        let plan = setup.plan(WINDOWS_TEMP);
+        assert_eq!(paths(&plan), ["old.log"]);
+        assert_eq!(plan.items[0].group, "Windows Temp");
+        setup.act(WINDOWS_TEMP, &plan);
+        assert!(!old.exists() && new.exists());
+    }
+
+    #[test]
+    fn otherwise_goes_through_handyman_as_administrator() {
+        let setup = Setup::new();
+        let old = setup.file("windows-temp/cab_1234/old.cab", 3000, 10);
+        let new = setup.file("windows-temp/new.log", 100, 1);
+        let (_dir, outcomes) = act_as_admin(setup, as_admin_here, &NeverTouch::empty());
+        assert_eq!(outcomes[0], ItemOutcome::Done { freed: 3000 });
+        assert_eq!(
+            outcomes[1],
+            ItemOutcome::Output("Deleted 1 item, freeing 2.9 KB.".into())
+        );
+        assert!(!old.exists() && !old.parent().unwrap().exists());
+        assert!(new.exists());
+    }
+
+    #[test]
+    fn the_administrator_keeps_the_never_touch_list() {
+        let setup = Setup::new();
+        let kept = setup.file("windows-temp/keep-me.log", 100, 10);
+        let gone = setup.file("windows-temp/old.log", 100, 10);
+        let list = NeverTouch::empty().listed(&kept);
+        let (_dir, outcomes) = act_as_admin(setup, as_admin_here, &list);
+        assert!(kept.exists() && !gone.exists());
+        let ItemOutcome::Output(words) = &outcomes[1] else {
+            panic!("{outcomes:?}")
+        };
+        assert!(words.starts_with("Deleted 1 item"), "{words}");
+        assert!(words.contains("1 item stays."), "{words}");
+    }
+
+    #[test]
+    fn a_no_to_windows_question_clears_nothing() {
+        let setup = Setup::new();
+        let old = setup.file("windows-temp/old.log", 100, 10);
+        let (_dir, outcomes) = act_as_admin(setup, declined, &NeverTouch::empty());
+        assert_eq!(
+            outcomes,
+            [ItemOutcome::Skipped(
+                "Windows didn't get an administrator's yes, so nothing was cleared.".into()
+            )]
+        );
+        assert!(old.exists());
+    }
+
+    #[test]
+    fn the_administrator_clears_only_the_folder_windows_names() {
+        let setup = Setup::new();
+        let elsewhere = setup.file("temp/old.log", 100, 10);
+        let job_file = setup.path("job.json");
+        let job = Job {
+            root: setup.path("temp"),
+            days: 7,
+            keep: Vec::new(),
+        };
+        fs::write(&job_file, serde_json::to_string(&job).unwrap()).unwrap();
+        assert_eq!(run_job(&setup.path("windows-temp"), &job_file, Timestamp::now()), 3);
+        assert!(elsewhere.exists());
+    }
+
+    #[test]
+    fn only_a_known_job_runs_from_the_command_line() {
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(admin_job(&args(&["--autostart"])), None);
+        assert_eq!(admin_job(&args(&[])), None);
+        assert_eq!(admin_job(&args(&[ADMIN_JOB, "format-c"])), Some(2));
+        assert_eq!(admin_job(&args(&[ADMIN_JOB, "clear-windows-temp"])), Some(2));
+        // There is no Windows Temp off Windows.
+        if !cfg!(windows) {
+            assert_eq!(
+                admin_job(&args(&[ADMIN_JOB, "clear-windows-temp", "job.json"])),
+                Some(2)
+            );
+        }
+    }
 }

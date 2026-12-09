@@ -11,6 +11,7 @@ publish.workspace = true
 handyman-module.workspace = true
 handyman-safety.workspace = true
 handyman-tasks.workspace = true
+handyman-win.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

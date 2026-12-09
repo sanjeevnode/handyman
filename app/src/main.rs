@@ -74,6 +74,12 @@ pub fn tasks_changed(app: &AppHandle) {
 }
 
 fn main() {
+    // A copy Windows started as administrator for one job, such as clearing Windows Temp,
+    // does that job and ends: no window, no tray, and the copy already running is left be.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = handyman_modules::admin_job(&args) {
+        std::process::exit(code);
+    }
     let app = tauri::Builder::default()
         // Opening Handyman again (from the Start menu, say) shows the window that is
         // already running instead of starting a second copy.

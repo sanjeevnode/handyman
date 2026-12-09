@@ -6,6 +6,7 @@
 //! - Screenshots and Downloads are the user's own files, so they go to the Recycle Bin,
 //!   unless the user chose in Settings to delete them for good.
 //! - Emptying the Recycle Bin only removes things deleted more than N days ago.
+//! - Windows Temp needs an administrator: see [`windows_temp`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,17 +26,17 @@ use serde::Deserialize;
 use serde_json::json;
 
 mod screenshots;
+mod windows_temp;
 
 pub use screenshots::{looks_like_a_capture, looks_like_a_screenshot};
+pub use windows_temp::{ADMIN_JOB, AsAdminFn, admin_job, windows_temp};
 
 /// The longest "older than" a step can ask for: a hundred years.
 const MAX_DAYS: u32 = 36_500;
 
 const ACTIONS: &[ActionInfo] = &[
     ActionInfo::new("clearTemp", "Clear Temp folder", Guard::Preview),
-    ActionInfo::new("clearWindowsTemp", "Clear Windows Temp folder", Guard::Preview)
-        .later()
-        .admin(),
+    ActionInfo::new("clearWindowsTemp", "Clear Windows Temp folder", Guard::Preview).admin(),
     ActionInfo::new("emptyRecycleBin", "Empty Recycle Bin", Guard::Preview),
     ActionInfo::new("clearOldScreenshots", "Clear old screenshots", Guard::Preview),
     ActionInfo::new("clearOldDownloads", "Clear old Downloads", Guard::Preview),
@@ -98,6 +99,8 @@ pub fn default_days(kind: &str) -> u32 {
 pub struct Places {
     /// The user's Temp folder, `%TEMP%`.
     pub temp: Option<PathBuf>,
+    /// `C:\Windows\Temp`. None off Windows.
+    pub windows_temp: Option<PathBuf>,
     /// `Pictures\Screenshots`, wherever Windows has it.
     pub screenshots: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
@@ -110,6 +113,7 @@ impl Places {
     pub fn this_pc() -> Self {
         Places {
             temp: Some(std::env::temp_dir()),
+            windows_temp: windows_temp(),
             screenshots: handyman_win::known_folder(KnownFolder::Screenshots),
             downloads: handyman_win::known_folder(KnownFolder::Downloads),
             cloud_roots: handyman_safety::cloud_roots(),
@@ -120,6 +124,7 @@ impl Places {
 pub struct Cleaning {
     places: Places,
     bin: Box<dyn RecycleBin>,
+    as_admin: AsAdminFn,
 }
 
 impl Cleaning {
@@ -130,7 +135,17 @@ impl Cleaning {
 
     /// Cleaning with given folders and Recycle Bin. For tests.
     pub fn with(places: Places, bin: Box<dyn RecycleBin>) -> Self {
-        Cleaning { places, bin }
+        Cleaning {
+            places,
+            bin,
+            as_admin: handyman_win::run_as_admin,
+        }
+    }
+
+    /// Starts programs as administrator with `as_admin`. For tests.
+    pub fn with_as_admin(mut self, as_admin: AsAdminFn) -> Self {
+        self.as_admin = as_admin;
+        self
     }
 }
 
@@ -226,6 +241,10 @@ impl Module for Cleaning {
                 let days = settings::<OlderThan>(step)?.older_than_days;
                 self.plan_temp(cx, days.unwrap_or(default_days(&step.kind)))
             }
+            "clearWindowsTemp" => {
+                let days = settings::<OlderThan>(step)?.older_than_days;
+                self.plan_windows_temp(cx, days.unwrap_or(default_days(&step.kind)))
+            }
             "emptyRecycleBin" => self.plan_recycle_bin(cx, settings::<OlderThan>(step)?.older_than_days),
             "clearOldScreenshots" => {
                 let screenshots: OldScreenshots = settings(step)?;
@@ -257,6 +276,13 @@ impl Module for Cleaning {
         if step.kind == "emptyRecycleBin" {
             return self.act_recycle_bin(items, cx, report);
         }
+        // A Windows Temp folder Handyman couldn't open is cleared as administrator.
+        if step.kind == "clearWindowsTemp"
+            && let Some(index) = items.iter().position(|item| item.path.is_none())
+        {
+            let days = settings::<OlderThan>(step)?.older_than_days;
+            return self.act_windows_temp_as_admin(days.unwrap_or(default_days(&step.kind)), index, cx, report);
+        }
         for (index, item) in items.iter().enumerate() {
             if cx.stop.is_stopped() {
                 return Ok(());
@@ -280,43 +306,9 @@ impl Module for Cleaning {
 }
 
 impl Cleaning {
-    /// Everything in the Temp folder that hasn't changed for `days`. A folder counts by
-    /// the newest thing inside it, so an installer that is still unpacking is left alone.
     fn plan_temp(&self, cx: &WorkContext<'_>, days: u32) -> Result<StepPlan, String> {
         let root = self.places.temp.as_ref().ok_or("Couldn't find your Temp folder.")?;
-        let root = real_path(root).map_err(|err| format!("Couldn't open the Temp folder: {err}."))?;
-        let cutoff = cutoff(cx.now, days);
-        let entries = fs::read_dir(&root).map_err(|err| format!("Couldn't read the Temp folder: {err}."))?;
-        let stop = || cx.stop.is_stopped();
-
-        let mut plan = StepPlan::default();
-        for entry in entries {
-            if stop() {
-                break;
-            }
-            let Ok((path, meta)) = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?))) else {
-                continue;
-            };
-            let found = handyman_scan::measure(&path, &stop);
-            let Some(newest) = found.newest.or_else(|| meta.modified().ok()) else {
-                continue;
-            };
-            if newest > cutoff {
-                continue;
-            }
-            if let Err(why) = cx.never_touch.check(&path) {
-                plan.skipped.push(skipped(path, why));
-            } else if found.placeholders > 0 {
-                plan.skipped
-                    .push(skipped(path, "Holds OneDrive files that aren't on this PC."));
-            } else {
-                let mut item = PlanItem::path(Change::DeleteForever, path, "Temp folder", found.bytes);
-                item.modified = Timestamp::try_from(newest).ok();
-                plan.items.push(item);
-            }
-        }
-        sort(&mut plan);
-        Ok(plan)
+        plan_temp_folder(root, "Temp folder", cx, days)
     }
 
     /// Things deleted more than `days` ago, or everything when `days` is not set.
@@ -556,6 +548,45 @@ fn plan_user_files(
         }
     }
     Ok(())
+}
+
+/// Everything in a Temp folder that hasn't changed for `days`, grouped under `group`. A
+/// folder counts by the newest thing inside it, so an installer that is still unpacking is
+/// left alone.
+fn plan_temp_folder(root: &Path, group: &str, cx: &WorkContext<'_>, days: u32) -> Result<StepPlan, String> {
+    let root = real_path(root).map_err(|err| format!("Couldn't open {}: {err}.", root.display()))?;
+    let cutoff = cutoff(cx.now, days);
+    let entries = fs::read_dir(&root).map_err(|err| format!("Couldn't read {}: {err}.", root.display()))?;
+    let stop = || cx.stop.is_stopped();
+
+    let mut plan = StepPlan::default();
+    for entry in entries {
+        if stop() {
+            break;
+        }
+        let Ok((path, meta)) = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?))) else {
+            continue;
+        };
+        let found = handyman_scan::measure(&path, &stop);
+        let Some(newest) = found.newest.or_else(|| meta.modified().ok()) else {
+            continue;
+        };
+        if newest > cutoff {
+            continue;
+        }
+        if let Err(why) = cx.never_touch.check(&path) {
+            plan.skipped.push(skipped(path, why));
+        } else if found.placeholders > 0 {
+            plan.skipped
+                .push(skipped(path, "Holds OneDrive files that aren't on this PC."));
+        } else {
+            let mut item = PlanItem::path(Change::DeleteForever, path, group, found.bytes);
+            item.modified = Timestamp::try_from(newest).ok();
+            plan.items.push(item);
+        }
+    }
+    sort(&mut plan);
+    Ok(plan)
 }
 
 /// Deletes one Temp item for good. Files inside that changed after the preview, or that

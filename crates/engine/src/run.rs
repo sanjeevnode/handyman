@@ -211,6 +211,18 @@ impl Runner<'_> {
         if plan.needs_confirm() && !request.confirmed {
             return Ok(Prepared::Confirm(plan));
         }
+        // A step that costs the user work afterwards waits for a look every time.
+        if request.approved.is_none()
+            && let Some(step) = plan
+                .steps
+                .iter()
+                .find(|step| step.plan.ask_first && !step.plan.items.is_empty())
+        {
+            let warning = step.plan.warning.clone();
+            let mut plan = plan;
+            plan.warning = warning;
+            return Ok(Prepared::Preview(plan));
+        }
         // No preview is needed before a run: the safety checks in each module's plan, the
         // Recycle Bin for the user's own files and the activity log keep runs safe. The
         // one exception is the big-change check: much more than usual waits for a look.
@@ -810,6 +822,42 @@ mod tests {
         let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
         assert_eq!(run.freed_bytes, 6 * GB);
         assert!(!dir.path().join("b.tmp").exists());
+    }
+
+    #[test]
+    fn a_step_that_asks_first_waits_for_a_look_every_time() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let mut recipe = delete_files_recipe(&dir.path().display().to_string());
+        recipe.steps[0].params.insert("askFirst".into(), true.into());
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+        make_files(dir.path(), &[("a.tmp", 1)]);
+
+        let mut looked_at = None;
+        for started_by in [StartedBy::Schedule, StartedBy::Button] {
+            let result = runner
+                .run(RunRequest::new(task.id, started_by), &StopFlag::new())
+                .unwrap();
+            let RunResult::NeedsPreview { plan, .. } = result else {
+                panic!("expected a wait, got {result:?}")
+            };
+            assert_eq!(
+                plan.warning.as_deref(),
+                Some("Every project needs setting up again afterwards.")
+            );
+            assert!(dir.path().join("a.tmp").exists());
+            looked_at = Some(plan);
+        }
+
+        // Looked at, it runs.
+        let request = RunRequest {
+            approved: looked_at,
+            ..RunRequest::new(task.id, StartedBy::Button)
+        };
+        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+        assert_eq!(run.outcome, Some(Outcome::Done));
+        assert!(!dir.path().join("a.tmp").exists());
     }
 
     #[test]

@@ -215,6 +215,11 @@ pub struct StepPlan {
     /// OneDrive, so deleting here deletes there too."
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Wait for the user to look before acting, every time, with `warning` saying why.
+    /// For changes that cost the user work afterwards, such as clearing a cache every
+    /// project needs again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_first: bool,
 }
 
 impl StepPlan {

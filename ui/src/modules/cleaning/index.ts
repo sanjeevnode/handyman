@@ -32,7 +32,11 @@ export const cleaning: UiModule = {
     clearWindowsTemp: {
       fields: [{ key: 'olderThanDays', type: 'days', label: 'Only files older than', default: 7 }],
       phrase: (s) => `clear the Windows Temp folder (files older than ${days(s, 7)} days)`,
-      detail: (s) => `Files older than ${days(s, 7)} days, deleted for good`,
+      detail: (s) => `Files older than ${days(s, 7)} days, deleted for good, as administrator`,
+      exact: (s) => ({
+        lines: [`C:\\Windows\\Temp: files older than ${days(s, 7)} days, deleted for good`],
+        note: 'Windows asks for an administrator\'s yes each time this runs. Handyman then clears this one folder as administrator, and nothing else.',
+      }),
     },
     emptyRecycleBin: {
       fields: [

@@ -56,6 +56,9 @@ struct Folder {
     /// Each byte counts as this many, so tests can pretend files are huge.
     #[serde(default)]
     scale: Option<u64>,
+    /// Wait for a look every time, as a step that costs the user work afterwards does.
+    #[serde(default)]
+    ask_first: bool,
 }
 
 impl Module for Files {
@@ -93,7 +96,11 @@ impl Module for Files {
         settings::<Folder>(step).map(|_| ())
     }
     fn plan(&self, step: &Step, cx: &WorkContext<'_>) -> Result<StepPlan, String> {
-        let Folder { folder, scale } = settings::<Folder>(step)?;
+        let Folder {
+            folder,
+            scale,
+            ask_first,
+        } = settings::<Folder>(step)?;
         let mut skipped = Vec::new();
         let mut items: Vec<PlanItem> = std::fs::read_dir(&folder)
             .map_err(|error| error.to_string())?
@@ -114,7 +121,8 @@ impl Module for Files {
         Ok(StepPlan {
             items,
             skipped,
-            warning: None,
+            warning: ask_first.then(|| "Every project needs setting up again afterwards.".into()),
+            ask_first,
         })
     }
     fn act(
