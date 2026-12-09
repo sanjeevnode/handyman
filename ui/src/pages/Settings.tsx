@@ -1,10 +1,11 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
-import { AppWindow, Bell, Database, FolderLock, History, Info, Keyboard, Power, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react';
+import { AppWindow, Archive, ArchiveRestore, Bell, Bug, Database, FolderLock, History, Info, Keyboard, Power, RefreshCw, RotateCcw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { KeyRecorder } from '@/components/KeyRecorder';
 import { Keys } from '@/components/Keys';
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
+import { RestoreDialog } from '@/components/RestoreDialog';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -13,11 +14,15 @@ import { useModules } from '@/lib/modules';
 import { useNav } from '@/lib/nav';
 import { iconFor } from '@/lib/owners';
 import { getAppInfo, inApp, type AppInfo } from '@/lib/tauri';
-import type { AppLists, GeneralSettings, OwnFiles, ShortcutView } from '@/lib/types';
+import { when } from '@/lib/format';
+import type { AppLists, BackupView, GeneralSettings, OwnFiles, ShortcutView, UpdateView } from '@/lib/types';
 import { isBuilt } from '@/modules';
 
 export function Settings() {
   const { isOn } = useModules();
+  // Bumped after a restore, so every section reads its settings again.
+  const [generation, setGeneration] = useState(0);
+  const general = useGeneral(generation);
   const [startWithWindows, setStartWithWindows] = useState(false);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -57,21 +62,24 @@ export function Settings() {
             showState
           />
         </Row>
-        <GeneralRows cleaning={isOn('cleaning')} />
+        <GeneralRows key={generation} cleaning={isOn('cleaning')} general={general} />
       </Group>
 
-      {isOn('shortcuts') && <Shortcuts />}
+      <div key={generation} className="contents">
+        {isOn('shortcuts') && <Shortcuts />}
 
-      <NeverTouch />
+        <NeverTouch />
 
-      {isOn('power') && <CloseLists />}
+        {isOn('power') && <CloseLists />}
+      </div>
 
       <Modules />
 
+      <BackUp onRestored={() => setGeneration((n) => n + 1)} />
+
       <Group title="About">
-        <Row icon={Info} title="Handyman" description="Chores for your PC, done in the background.">
-          <span className="text-soft tabular-nums">{info ? `Version ${info.version}` : inApp ? '…' : 'Browser preview'}</span>
-        </Row>
+        <Updates key={generation} version={info?.version ?? null} general={general} />
+        <Diagnostics />
         <Row
           icon={Database}
           title="Data"
@@ -80,7 +88,7 @@ export function Settings() {
               <span data-selectable className="font-mono text-code break-all">
                 {info?.dataFolder ?? (inApp ? '…' : 'Shown in the app')}
               </span>
-              <span>One database file, handyman.db. Nothing leaves this PC.</span>
+              <span>One database file, handyman.db, and the app's log beside it. Your tasks and settings stay on this PC.</span>
             </span>
           }
         />
@@ -95,14 +103,41 @@ const KEEP_FOR: { days: number | null; label: string }[] = [
   { days: null, label: 'Always' },
 ];
 
-/** Notifications, how long Activity keeps runs, and what happens to the user's own files. */
-function GeneralRows({ cleaning }: { cleaning: boolean }) {
+type GeneralState = ReturnType<typeof useGeneral>;
+
+/** The general settings, kept in one place for every section that changes them. */
+function useGeneral(generation: number) {
   const [general, setGeneral] = useState<GeneralSettings | null>(null);
-  const [ownFiles, setOwnFiles] = useState<OwnFiles | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     api.general.get().then(setGeneral, (error) => setProblem(errorText(error)));
+  }, [generation]);
+
+  const change = useCallback(
+    async (patch: Partial<GeneralSettings>) => {
+      if (!general) return;
+      setProblem(null);
+      try {
+        setGeneral(await api.general.set({ ...general, ...patch }));
+      } catch (error) {
+        setProblem(errorText(error));
+      }
+    },
+    [general],
+  );
+
+  return { general, change, problem };
+}
+
+/** Notifications, how long Activity keeps runs, and what happens to the user's own files. */
+function GeneralRows({ cleaning, general: shared }: { cleaning: boolean; general: GeneralState }) {
+  const { general } = shared;
+  const [ownFiles, setOwnFiles] = useState<OwnFiles | null>(null);
+  const [ownProblem, setProblem] = useState<string | null>(null);
+  const problem = shared.problem ?? ownProblem;
+
+  useEffect(() => {
     api.ownFiles.get().then(setOwnFiles, (error) => setProblem(errorText(error)));
   }, []);
 
@@ -132,7 +167,7 @@ function GeneralRows({ cleaning }: { cleaning: boolean }) {
           aria-label="Notifications"
           disabled={!general}
           value={general?.quiet ? 'quiet' : 'all'}
-          onChange={(event) => general && void change(api.general.set({ ...general, quiet: event.target.value === 'quiet' }), setGeneral)}
+          onChange={(event) => void shared.change({ quiet: event.target.value === 'quiet' })}
         >
           <option value="all">After every run</option>
           <option value="quiet">Only when something needs me</option>
@@ -144,9 +179,8 @@ function GeneralRows({ cleaning }: { cleaning: boolean }) {
           disabled={!general}
           value={String(general?.activityDays ?? 'always')}
           onChange={(event) => {
-            if (!general) return;
             const days = event.target.value === 'always' ? null : Number(event.target.value);
-            void change(api.general.set({ ...general, activityDays: days }), setGeneral);
+            void shared.change({ activityDays: days });
           }}
         >
           {keepFor.map((option) => (
@@ -444,5 +478,194 @@ function ProgramList({
       </form>
       {problem && <p className="m-0 px-4 pb-3 text-caption text-danger-text">{problem}</p>}
     </Group>
+  );
+}
+
+/** Back up every task and setting as one file, or restore one. */
+function BackUp({ onRestored }: { onRestored: () => void }) {
+  const { reload } = useModules();
+  const [opened, setOpened] = useState<BackupView | null>(null);
+  const [said, setSaid] = useState<{ backUp?: string; restore?: string }>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+
+  async function backUp() {
+    setProblem(null);
+    setWorking(true);
+    try {
+      const saved = await api.files.backUp();
+      if (saved) {
+        const left = saved.unreadable ? ` ${saved.unreadable} that couldn't be read ${saved.unreadable === 1 ? 'is' : 'are'} left out.` : '';
+        setSaid({ backUp: `Saved ${saved.tasks} ${saved.tasks === 1 ? 'task' : 'tasks'} and your settings in ${saved.path}.${left}` });
+      }
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function open() {
+    setProblem(null);
+    try {
+      setOpened(await api.files.openBackup());
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
+  return (
+    <Group title="Back up and restore" description="Every task and setting as one file, to keep somewhere safe or to set up another PC.">
+      <Row
+        icon={Archive}
+        title="Back up"
+        description={
+          said.backUp ? (
+            <span data-selectable className="[overflow-wrap:anywhere]">{said.backUp}</span>
+          ) : (
+            'Your tasks, the Never touch list, shortcuts and the other settings here. Activity stays out.'
+          )
+        }
+      >
+        <Button disabled={working} onClick={() => void backUp()}>
+          Back up…
+        </Button>
+      </Row>
+      <Row
+        icon={ArchiveRestore}
+        title="Restore"
+        description={
+          said.restore ? (
+            <span data-selectable className="[overflow-wrap:anywhere]">{said.restore}</span>
+          ) : (
+            "Replaces your tasks and settings with a backup's, after showing what it brings. What you have now is saved first."
+          )
+        }
+      >
+        <Button onClick={() => void open()}>Restore…</Button>
+      </Row>
+      {problem && <p className="m-0 px-4 py-3 text-caption text-danger-text">{problem}</p>}
+      {opened && (
+        <RestoreDialog
+          view={opened}
+          onClose={() => setOpened(null)}
+          onDone={(restored) => {
+            setOpened(null);
+            setSaid({
+              restore: `Restored ${restored.tasks} ${restored.tasks === 1 ? 'task' : 'tasks'} and the settings. What you had is saved in ${restored.keptAt}.`,
+            });
+            void reload();
+            onRestored();
+          }}
+        />
+      )}
+    </Group>
+  );
+}
+
+/** The version, the Check for updates button, and the daily check. */
+function Updates({ version, general: shared }: { version: string | null; general: GeneralState }) {
+  const { general } = shared;
+  const [lastChecked, setLastChecked] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [found, setFound] = useState<UpdateView | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.updates.state().then((state) => setLastChecked(state.lastChecked), () => undefined);
+  }, []);
+
+  async function check() {
+    setChecking(true);
+    setProblem(null);
+    try {
+      const view = await api.updates.check();
+      setFound(view);
+      setLastChecked(view.checkedAt);
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+
+  const status = checking ? (
+    'Asking GitHub…'
+  ) : problem ? (
+    <span className="text-danger-text">{problem}</span>
+  ) : found?.newer ? (
+    <span className="text-action-text">Version {found.latest.version} is out. Download the installer from its page and run it; your tasks stay.</span>
+  ) : found ? (
+    'You have the newest version.'
+  ) : lastChecked ? (
+    `Last checked ${when(lastChecked).replace(/^[A-Z]/, (c) => c.toLowerCase())}.`
+  ) : (
+    'Chores for your PC, done in the background.'
+  );
+
+  return (
+    <>
+      <Row icon={Info} title={version ? `Handyman ${version}` : inApp ? 'Handyman' : 'Handyman (browser preview)'} description={status}>
+        {found?.newer ? (
+          <Button variant="main" onClick={() => void api.updates.open(found.latest.page).catch((error) => setProblem(errorText(error)))}>
+            Open the download page
+          </Button>
+        ) : (
+          <Button disabled={checking} onClick={() => void check()}>
+            Check for updates
+          </Button>
+        )}
+      </Row>
+      <Row
+        icon={RefreshCw}
+        title="Check for updates every day"
+        description="Asks GitHub once a day and tells you with a notification when a new version is out. Only the version is asked for."
+      >
+        <Switch
+          label="Check for updates every day"
+          checked={general?.checkForUpdates ?? false}
+          disabled={!general}
+          onCheckedChange={(on) => void shared.change({ checkForUpdates: on })}
+          showState
+        />
+      </Row>
+    </>
+  );
+}
+
+/** Saves the diagnostics text file for a bug report. */
+function Diagnostics() {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function save() {
+    setProblem(null);
+    try {
+      const path = await api.files.saveDiagnostics();
+      if (path) setSaved(path);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
+  return (
+    <Row
+      icon={Bug}
+      title="Export diagnostics"
+      description={
+        problem ? (
+          <span className="text-danger-text">{problem}</span>
+        ) : saved ? (
+          <span data-selectable className="[overflow-wrap:anywhere]">
+            Saved in {saved}. Read it before you share it.
+          </span>
+        ) : (
+          "A text file for a bug report: the version, Windows' version, how Handyman is set up, recent runs and the app's log. It names your tasks and can name folders, so read it before you share it."
+        )
+      }
+    >
+      <Button onClick={() => void save()}>Export…</Button>
+    </Row>
   );
 }

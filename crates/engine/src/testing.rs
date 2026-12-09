@@ -164,7 +164,10 @@ impl Module for Power {
         }
     }
     fn actions(&self) -> &'static [ActionInfo] {
-        const ACTIONS: &[ActionInfo] = &[ActionInfo::new("fakeShutDown", "Shut down", Guard::Confirm)];
+        const ACTIONS: &[ActionInfo] = &[
+            ActionInfo::new("fakeShutDown", "Shut down", Guard::Confirm),
+            ActionInfo::new("fakeRun", "Run a command", Guard::None).runs_code(),
+        ];
         ACTIONS
     }
     fn check_step(&self, _step: &Step) -> Result<(), String> {

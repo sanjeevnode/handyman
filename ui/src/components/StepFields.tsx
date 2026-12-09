@@ -58,18 +58,86 @@ export function StepFields({ step, onChange }: { step: Step; onChange: (step: St
           onChange={(value) => onChange({ ...step, [field.key]: value })}
         />
       ))}
-      {exact && (
-        <div className="flex max-w-[560px] flex-col gap-1.5">
-          <span className="text-soft">What runs</span>
-          <pre
-            data-selectable
-            className="m-0 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap [overflow-wrap:anywhere] text-ink"
-          >
-            {exact.lines.join('\n')}
-          </pre>
-          <span className="text-caption text-muted">{exact.note}</span>
-        </div>
+      {exact && <WhatRuns exact={exact} />}
+    </div>
+  );
+}
+
+/** Exactly what a step will run, such as a command line, as a module describes it. */
+function WhatRuns({ exact }: { exact: { lines: string[]; note: string } }) {
+  return (
+    <div className="flex max-w-[560px] flex-col gap-1.5">
+      <span className="text-soft">What runs</span>
+      <pre
+        data-selectable
+        className="m-0 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-page px-3 py-2 font-mono text-code whitespace-pre-wrap [overflow-wrap:anywhere] text-ink"
+      >
+        {exact.lines.join('\n')}
+      </pre>
+      <span className="text-caption text-muted">{exact.note}</span>
+    </div>
+  );
+}
+
+/** A setting's value in words, for a step that is read rather than changed. */
+function valueText(field: Field, settings: Step): string {
+  const value = settings[field.key];
+  switch (field.type) {
+    case 'days':
+      return typeof value === 'number' ? `${value} days` : 'Off';
+    case 'number':
+      return typeof value === 'number' ? `${value}${field.suffix ? ` ${field.suffix}` : ''}` : 'Off';
+    case 'text':
+      return typeof value === 'string' && value.trim() ? value : 'Not set';
+    case 'lines':
+      return Array.isArray(value) && value.length ? value.join('\n') : 'None';
+    case 'choices': {
+      const picked = Array.isArray(value) ? value : [];
+      if (picked.length === 0) return field.optional ? 'All' : 'None';
+      return picked.map((item) => field.options.find((option) => option.value === item)?.label ?? String(item)).join(', ');
+    }
+    case 'choice':
+      return field.options.find((option) => option.value === (value ?? field.default))?.label ?? String(value);
+    case 'toggle':
+      return (value ?? field.default) ? 'Yes' : 'No';
+  }
+}
+
+/**
+ * A step's settings to read, not change, with exactly what it runs: for a task that comes
+ * from a file and is looked over before it is added. Settings the module doesn't know show too.
+ */
+export function StepSummary({ step }: { step: Step }) {
+  const ui = actionUi(step.type);
+  const fields = (ui?.fields ?? []).filter((field) => !field.when || field.when(step));
+  const known = new Set(['type', ...(ui?.fields ?? []).map((field) => field.key)]);
+  const unknown = Object.keys(step).filter((key) => !known.has(key));
+  const exact = ui?.exact?.(step);
+  const label = (field: Field) => (typeof field.label === 'function' ? field.label(step) : field.label);
+  const mono = (field: Field) => field.type === 'lines' || (field.type === 'text' && field.mono);
+  return (
+    <div className="flex flex-col gap-3">
+      {(fields.length > 0 || unknown.length > 0) && (
+        <dl className="m-0 flex flex-col gap-2.5">
+          {fields.map((field) => (
+            <div key={field.key} className="flex flex-col">
+              <dt className="text-caption text-muted">{label(field)}</dt>
+              <dd data-selectable className={cn('m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink', mono(field) && 'font-mono text-code')}>
+                {valueText(field, step)}
+              </dd>
+            </div>
+          ))}
+          {unknown.map((key) => (
+            <div key={key} className="flex flex-col">
+              <dt className="font-mono text-caption text-muted">{key}</dt>
+              <dd data-selectable className="m-0 font-mono text-code whitespace-pre-wrap [overflow-wrap:anywhere] text-ink">
+                {JSON.stringify(step[key])}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
+      {exact && <WhatRuns exact={exact} />}
     </div>
   );
 }

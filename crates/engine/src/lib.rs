@@ -13,7 +13,9 @@ mod plan;
 mod prefs;
 mod run;
 mod saved;
+mod share;
 mod undo;
+mod updates;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -37,7 +39,15 @@ pub use saved::{
     remove_never_touch, save_task, set_app_lists, set_module_on, set_own_files, set_task_enabled, setup_done,
     shortcut_tasks,
 };
+pub use share::{
+    BACKUP_FORMAT, Backup, Incoming, LARGEST_FILE, RestorePlan, Restored, backup_file, import_recipe, make_backup,
+    plan_restore, read_backup, read_recipe, recipe_file, restore_backup,
+};
 pub use undo::{Undone, undo_activity};
+pub use updates::{
+    CHECK_EVERY, LATEST_RELEASE, RELEASES_PAGE, Release, announce_once, checked, daily_check_due, is_newer,
+    last_checked, latest_release,
+};
 
 /// What started a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

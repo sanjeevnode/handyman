@@ -101,7 +101,7 @@ export const MODULES: ModuleState[] = [
     summary: 'Run a command or program as a step in any task.',
     phase: 7,
     on: true,
-    actions: [{ kind: 'runCommand', name: 'Run a command', release: 'v1', guard: 'none', needsAdmin: false }],
+    actions: [{ kind: 'runCommand', name: 'Run a command', release: 'v1', guard: 'none', needsAdmin: false, runsCode: true }],
   },
 ];
 
@@ -418,7 +418,23 @@ const ssh: SshOverview = {
 const trusted = new Set<string>(['github.com', 'prod-api']);
 
 let appLists: AppLists = { neverClose: ['onenote.exe'], alsoClose: ['slack.exe', 'steam.exe'] };
-let general: GeneralSettings = { activityDays: 90, quiet: false };
+let general: GeneralSettings = { activityDays: 90, quiet: false, checkForUpdates: false };
+let lastChecked: string | null = null;
+
+const DOCUMENTS = 'C:\\Users\\you\\Documents';
+
+/** A recipe file someone shared, as the Open box would bring it in. */
+const SHARED_RECIPE: Recipe = {
+  format: 1,
+  name: 'Weekly dev tidy',
+  enabled: false,
+  when: [{ type: 'schedule', repeat: 'weekly', days: ['sun'], time: '21:00', catchUp: true }],
+  if: [{ type: 'pluggedIn' }],
+  do: [
+    { type: 'cleanProjectFolders', roots: ['D:\\code'], projectTypes: ['node'] },
+    { type: 'runCommand', shell: 'powerShell', command: 'npm cache verify', timeLimitMinutes: 10 },
+  ],
+};
 let ownFiles: OwnFiles = 'recycleBin';
 const appKeys: Record<string, string | null> = {};
 const APP_SHORTCUTS: [string, string, string][] = [
@@ -828,6 +844,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         return setupDone;
       case 'setup_finish':
         for (const taskId of (args.turnOn as number[]) ?? []) find(taskId).enabled = true;
+        if (typeof args.checkForUpdates === 'boolean') general = { ...general, checkForUpdates: args.checkForUpdates };
         setupDone = true;
         return null;
       case 'drive_space':
@@ -965,6 +982,76 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       case 'app_lists_set':
         appLists = args.lists as AppLists;
         return appLists;
+      case 'recipe_export':
+        return `${DOCUMENTS}\\${find(id).name}.json`;
+      case 'recipe_open': {
+        const file = JSON.stringify({ ...SHARED_RECIPE, enabled: true, when: [...SHARED_RECIPE.when, { type: 'shortcut', keys: 'Ctrl+Alt+T' }] }, null, 2);
+        return {
+          path: `${DOCUMENTS}\\Weekly dev tidy.json`,
+          file,
+          recipe: SHARED_RECIPE,
+          notes: ['Its shortcut, Ctrl+Alt+T, already runs "Tidy Desktop", so it comes without one.'],
+        };
+      }
+      case 'recipe_import': {
+        const recipe = { ...(args.recipe as Recipe), enabled: false };
+        const task: TaskView = {
+          id: nextId++,
+          name: recipe.name,
+          enabled: false,
+          recipe,
+          problem: null,
+          waiting: null,
+          lastRun: null,
+          nextRun: null,
+          busy: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        tasks.push(task);
+        return task.id;
+      }
+      case 'backup_save':
+        return { path: `${DOCUMENTS}\\Handyman backup 2026-12-09.json`, tasks: tasks.length, settings: 9, unreadable: 0 };
+      case 'backup_open':
+        return {
+          path: `${DOCUMENTS}\\Handyman backup 2026-12-01.json`,
+          fingerprint: '5f0c3a9e1d2b4c68',
+          plan: {
+            madeWith: '0.2.6',
+            madeAt: '2026-12-01T18:30:00Z',
+            tasks: tasks.map((task) => {
+              const runs = task.recipe?.do.some((step) => step.type === 'runCommand');
+              return {
+                name: task.name,
+                enabled: task.enabled && !runs,
+                note: runs && task.enabled ? 'It runs a command, so it comes back off. Turn it on after a look.' : null,
+              };
+            }),
+            leftOut: [],
+            settings: 9,
+            tasksNow: tasks.length,
+          },
+        };
+      case 'backup_restore':
+        return {
+          tasks: tasks.length,
+          keptAt: 'C:\\Users\\you\\AppData\\Roaming\\com.sanjeevnode.handyman\\backups\\Before restore 2026-12-09 140305.json',
+        };
+      case 'diagnostics_save':
+        return `${DOCUMENTS}\\Handyman diagnostics 2026-12-09.txt`;
+      case 'update_state':
+        return { current: '0.2.7', lastChecked };
+      case 'update_check':
+        lastChecked = new Date().toISOString();
+        return {
+          current: '0.2.7',
+          latest: { version: '0.2.8', page: 'https://github.com/sanjeevnode/handyman/releases/tag/v0.2.8', publishedAt: '2026-12-08T10:00:00Z' },
+          newer: true,
+          checkedAt: lastChecked,
+        };
+      case 'update_open':
+        return null;
       case 'general_get':
         return general;
       case 'general_set': {

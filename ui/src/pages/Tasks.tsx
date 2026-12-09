@@ -1,6 +1,7 @@
-import { LoaderCircle, Play, Plus, Square, TriangleAlert } from 'lucide-react';
+import { FileInput, LoaderCircle, Play, Plus, Square, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
+import { ImportDialog } from '@/components/ImportDialog';
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
 import { PauseBanner, PauseMenu, usePause } from '@/components/Pause';
 import { RunStatusIcon } from '@/components/RunStatus';
@@ -13,7 +14,7 @@ import { size, when } from '@/lib/format';
 import { useModules } from '@/lib/modules';
 import { useNav } from '@/lib/nav';
 import { iconFor, ownerOf } from '@/lib/owners';
-import type { TaskView } from '@/lib/types';
+import type { ImportView, TaskView } from '@/lib/types';
 import { sentence, useRun, type RunNotice } from '@/lib/useRun';
 
 /** Every task: the ready-made ones Handyman made, then the user's own. */
@@ -39,6 +40,16 @@ export function Tasks() {
 
   const { run, starting, notice } = useRun(load);
   const paused = usePause();
+  const [importing, setImporting] = useState<ImportView | null>(null);
+
+  async function openRecipe() {
+    setProblem(null);
+    try {
+      setImporting(await api.files.openTask());
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
 
   async function setEnabled(task: TaskView, enabled: boolean) {
     setTasks((list) => list?.map((t) => (t.id === task.id ? { ...t, enabled } : t)) ?? null);
@@ -74,6 +85,9 @@ export function Tasks() {
         actions={
           <>
             {paused.pause && !paused.pause.how && <PauseMenu onPause={paused.set} />}
+            <Button title="Add a task from a recipe file someone shared" onClick={() => void openRecipe()}>
+              <FileInput /> Import
+            </Button>
             <Button variant="main" onClick={() => go({ page: 'task', taskId: null })}>
               <Plus /> New task
             </Button>
@@ -105,6 +119,14 @@ export function Tasks() {
             own.map(row)
           )}
         </Group>
+      )}
+
+      {importing && (
+        <ImportDialog
+          view={importing}
+          onClose={() => setImporting(null)}
+          onAdded={(taskId) => go({ page: 'task', taskId, imported: true })}
+        />
       )}
     </Page>
   );

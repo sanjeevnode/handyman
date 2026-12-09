@@ -191,6 +191,7 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
         if watched {
             crate::confirm::finished(&app);
         }
+        log_run(task_id, started_by, &result);
         match &result {
             // It ends the user's work, so the confirmation box asks first, whatever
             // started it. The box runs it again with the user's yes.
@@ -217,6 +218,29 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
         if let Some(reply) = reply {
             let _ = reply.send(result);
         }
+    }
+}
+
+/// One line in the app's log for each run, for a bug report.
+fn log_run(task_id: i64, started_by: StartedBy, result: &Reply) {
+    let by = started_by.as_str();
+    match result {
+        Ok(RunResult::Recorded { run }) => log::info!(
+            "Run {} of task {task_id} \"{}\", started by {by}: {}. {}",
+            run.id,
+            run.task_name.as_deref().unwrap_or(""),
+            run.outcome.map_or("unfinished", |outcome| outcome.as_str()),
+            run.summary.as_deref().unwrap_or(""),
+        ),
+        Ok(RunResult::NeedsPreview { plan, .. }) => {
+            log::info!(
+                "Task {task_id}, started by {by}, waits for a look: {}",
+                plan.warning.as_deref().unwrap_or("big change")
+            )
+        }
+        Ok(RunResult::NeedsConfirm { .. }) => log::info!("Task {task_id}, started by {by}, waits for a yes"),
+        Ok(RunResult::Quiet) => {}
+        Err(error) => log::warn!("Task {task_id}, started by {by}, couldn't run: {error}"),
     }
 }
 

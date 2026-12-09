@@ -1,4 +1,4 @@
-import { BatteryCharging, CalendarClock, Code, Coffee, Copy, FolderInput, HardDrive, Keyboard, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
+import { BatteryCharging, CalendarClock, Code, Coffee, Copy, FileOutput, FolderInput, HardDrive, Keyboard, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Dialog } from '@/components/Dialog';
@@ -50,7 +50,7 @@ function newPrimary(type: Primary['type']): Primary {
 }
 
 /** A task's settings, as in Windows Settings: when it runs, what it does and what must be true. */
-export function TaskDetails({ taskId, copied = false }: { taskId: number | null; copied?: boolean }) {
+export function TaskDetails({ taskId, copied = false, imported = false }: { taskId: number | null; copied?: boolean; imported?: boolean }) {
   const { go } = useNav();
   const { modules } = useModules();
   const [draft, setDraft] = useState<Recipe | null>(taskId === null ? blank() : null);
@@ -59,6 +59,7 @@ export function TaskDetails({ taskId, copied = false }: { taskId: number | null;
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [exported, setExported] = useState<string | null>(null);
   const { run, starting, notice } = useRun();
 
   useEffect(() => {
@@ -118,6 +119,17 @@ export function TaskDetails({ taskId, copied = false }: { taskId: number | null;
     }
   }
 
+  async function exportTask() {
+    if (taskId === null) return;
+    setProblem(null);
+    try {
+      const path = await api.files.exportTask(taskId);
+      if (path) setExported(path);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
   async function remove() {
     if (taskId === null) return;
     try {
@@ -151,6 +163,16 @@ export function TaskDetails({ taskId, copied = false }: { taskId: number | null;
       {copied && !notice && (
         <p role="status" className="m-0 text-soft">
           This is a copy. It's off and has no shortcut, so it doesn't run beside the original. Change what you need, then turn it on.
+        </p>
+      )}
+      {imported && !notice && (
+        <p role="status" className="m-0 text-soft">
+          Added from a file, switched off. Check each step, then turn it on and save.
+        </p>
+      )}
+      {exported && (
+        <p role="status" className="m-0 text-soft">
+          Saved as <span data-selectable className="font-mono text-code break-all">{exported}</span>. Anyone with Handyman can import it from Tasks; it arrives off.
         </p>
       )}
 
@@ -268,6 +290,9 @@ export function TaskDetails({ taskId, copied = false }: { taskId: number | null;
           <>
             <Button variant="quiet" disabled={copying} title="Copies the task as it was last saved" onClick={() => void duplicate()}>
               <Copy /> Duplicate
+            </Button>
+            <Button variant="quiet" title="Saves the task, as it was last saved, as a file to share" onClick={() => void exportTask()}>
+              <FileOutput /> Export
             </Button>
             <Button variant="quiet" className="text-danger-text hover:bg-danger-tint hover:text-danger-text" onClick={() => setDeleting(true)}>
               <Trash2 /> Delete task

@@ -28,6 +28,8 @@ pub struct General {
     /// Notifications only when something needs the user: a run that failed, or one
     /// waiting for an answer. Windows' Do not disturb holds them back either way.
     pub quiet: bool,
+    /// Ask GitHub once a day whether a newer Handyman is out. Off unless turned on.
+    pub check_for_updates: bool,
 }
 
 impl Default for General {
@@ -35,6 +37,7 @@ impl Default for General {
         General {
             activity_days: Some(90),
             quiet: false,
+            check_for_updates: false,
         }
     }
 }
@@ -233,6 +236,7 @@ mod tests {
             General {
                 activity_days: Some(7),
                 quiet: true,
+                check_for_updates: false,
             },
         )
         .unwrap();
@@ -240,7 +244,8 @@ mod tests {
             saved,
             General {
                 activity_days: Some(30),
-                quiet: true
+                quiet: true,
+                check_for_updates: false,
             }
         );
         assert_eq!(forget_old_runs(&store, now()).unwrap(), 1);
@@ -250,6 +255,7 @@ mod tests {
             General {
                 activity_days: None,
                 quiet: false,
+                check_for_updates: false,
             },
         )
         .unwrap();

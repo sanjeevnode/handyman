@@ -153,7 +153,7 @@ pub fn refresh(app: &AppHandle) {
         Ok(menu) => {
             let _ = tray.set_menu(Some(menu));
         }
-        Err(error) => eprintln!("Handyman: the tray menu couldn't be made: {error}"),
+        Err(error) => log::warn!("the tray menu couldn't be made: {error}"),
     }
     let _ = tray.set_tooltip(Some(tooltip(app)));
 }

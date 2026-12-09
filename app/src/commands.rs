@@ -51,9 +51,17 @@ pub fn setup_finish(
     state: State<'_, AppState>,
     turn_on: Vec<i64>,
     turn_off: Option<Vec<i64>>,
+    check_for_updates: Option<bool>,
 ) -> Result<(), String> {
     {
         let store = lock(&state.store);
+        if let Some(check_for_updates) = check_for_updates {
+            let settings = General {
+                check_for_updates,
+                ..general(&store).map_err(|err| err.to_string())?
+            };
+            set_general(&store, settings).map_err(|err| err.to_string())?;
+        }
         for id in turn_on {
             set_task_enabled(&store, id, true, Timestamp::now()).map_err(|err| err.to_string())?;
         }

@@ -183,7 +183,33 @@ export type ShortcutView = {
 export type AppLists = { neverClose: string[]; alsoClose: string[] };
 
 /** Settings for the app as a whole. `activityDays` null keeps every run. */
-export type GeneralSettings = { activityDays: number | null; quiet: boolean };
+export type GeneralSettings = { activityDays: number | null; quiet: boolean; checkForUpdates: boolean };
+
+/** A recipe file opened to import: the task as it would be added (off), and what changed on the way in. */
+export type ImportView = { path: string; file: string; recipe: Recipe; notes: string[] };
+
+/** Where a backup went and what it holds. `unreadable` tasks couldn't be read, so aren't in it. */
+export type BackupSaved = { path: string; tasks: number; settings: number; unreadable: number };
+
+/** What restoring a backup would do. A restore replaces every task and setting. */
+export type RestorePlan = {
+  madeWith: string;
+  madeAt: string;
+  tasks: { name: string; enabled: boolean; note: string | null }[];
+  leftOut: string[];
+  settings: number;
+  tasksNow: number;
+};
+
+/** A backup opened to restore. The fingerprint tells whether the file changes before the restore. */
+export type BackupView = { path: string; fingerprint: string; plan: RestorePlan };
+
+/** What a restore did, and where what it replaced was saved first. */
+export type Restored = { tasks: number; keptAt: string };
+
+export type Release = { version: string; page: string; publishedAt: string | null };
+export type UpdateView = { current: string; latest: Release; newer: boolean; checkedAt: string };
+export type UpdateState = { current: string; lastChecked: string | null };
 
 /** What happens to the user's own files (screenshots, Downloads) when a task clears them. */
 export type OwnFiles = 'recycleBin' | 'deleteForever';

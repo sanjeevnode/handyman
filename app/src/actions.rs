@@ -137,7 +137,7 @@ pub fn open_quick(app: &AppHandle, mode: &str) {
         }
         #[cfg(not(windows))]
         Ok(_) => {}
-        Err(error) => eprintln!("Handyman: the quick menu couldn't open: {error}"),
+        Err(error) => log::warn!("the quick menu couldn't open: {error}"),
     }
 }
 

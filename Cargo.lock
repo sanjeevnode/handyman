@@ -1440,6 +1440,7 @@ dependencies = [
  "handyman-tasks",
  "handyman-win",
  "jiff 1.1.1",
+ "log",
  "notify",
  "serde",
  "serde_json",

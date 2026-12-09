@@ -96,7 +96,7 @@ fn run(app: &AppHandle, sender: &Sender<Message>, receiver: &Receiver<Message>) 
     }) {
         Ok(watcher) => watcher,
         Err(error) => {
-            eprintln!("Handyman: watching folders can't start: {error}");
+            log::warn!("watching folders can't start: {error}");
             return;
         }
     };
@@ -120,7 +120,7 @@ fn run(app: &AppHandle, sender: &Sender<Message>, receiver: &Receiver<Message>) 
                 *hold(&app.state::<AppState>().watch.problems) = problems;
             }
             Ok(Message::Seen(Ok(event))) => seen(&event, &folders, &mut due),
-            Ok(Message::Seen(Err(error))) => eprintln!("Handyman: watching a folder failed: {error}"),
+            Ok(Message::Seen(Err(error))) => log::warn!("watching a folder failed: {error}"),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }

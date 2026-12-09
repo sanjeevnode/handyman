@@ -16,7 +16,7 @@ use command::Ended;
 
 pub struct Custom;
 
-const ACTIONS: &[ActionInfo] = &[ActionInfo::new("runCommand", "Run a command", Guard::None)];
+const ACTIONS: &[ActionInfo] = &[ActionInfo::new("runCommand", "Run a command", Guard::None).runs_code()];
 
 /// The longest a command may run: one day.
 pub const MAX_MINUTES: u32 = 24 * 60;

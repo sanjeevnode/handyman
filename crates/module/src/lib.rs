@@ -79,6 +79,10 @@ pub struct ActionInfo {
     pub release: Release,
     pub guard: Guard,
     pub needs_admin: bool,
+    /// It runs whatever the step says, such as a command. A task with it that comes from
+    /// a file (an imported recipe or a restored backup) stays off until the user turns it
+    /// on after a look.
+    pub runs_code: bool,
 }
 
 impl ActionInfo {
@@ -90,6 +94,7 @@ impl ActionInfo {
             release: Release::V1,
             guard,
             needs_admin: false,
+            runs_code: false,
         }
     }
 
@@ -102,6 +107,12 @@ impl ActionInfo {
     /// Marks it as needing a Windows permission prompt.
     pub const fn admin(mut self) -> Self {
         self.needs_admin = true;
+        self
+    }
+
+    /// Marks it as running what the step says. See [`ActionInfo::runs_code`].
+    pub const fn runs_code(mut self) -> Self {
+        self.runs_code = true;
         self
     }
 }

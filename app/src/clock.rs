@@ -40,7 +40,7 @@ fn tick(app: &AppHandle) {
     let due = match due_tasks(&lock(&state.store), &now) {
         Ok(due) => due,
         Err(error) => {
-            eprintln!("Handyman: checking schedules failed: {error}");
+            log::warn!("checking schedules failed: {error}");
             return;
         }
     };
@@ -48,8 +48,9 @@ fn tick(app: &AppHandle) {
     if FORGOT_ON.swap(today, Ordering::Relaxed) != today
         && let Err(error) = handyman_engine::forget_old_runs(&lock(&state.store), now.timestamp())
     {
-        eprintln!("Handyman: forgetting old runs failed: {error}");
+        log::warn!("forgetting old runs failed: {error}");
     }
+    crate::updates::tick(app);
     let paused = crate::pause::is_paused(app);
     if WAS_PAUSED.swap(paused, Ordering::Relaxed) != paused {
         crate::tray::refresh(app);

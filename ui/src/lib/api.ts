@@ -6,7 +6,10 @@ import { inApp } from '@/lib/tauri';
 import type {
   ActivityRow,
   AppLists,
+  BackupSaved,
+  BackupView,
   GeneralSettings,
+  ImportView,
   Asking,
   Kept,
   MemoryView,
@@ -14,6 +17,7 @@ import type {
   PauseView,
   QuickItem,
   Recipe,
+  Restored,
   RunResult,
   RunRow,
   ShortcutView,
@@ -27,6 +31,8 @@ import type {
   TaskView,
   Ticks,
   UndoAnswer,
+  UpdateState,
+  UpdateView,
 } from '@/lib/types';
 
 export type DriveSpace = { drive: string; totalBytes: number; freeBytes: number };
@@ -138,10 +144,33 @@ export const api = {
     /** Windows' Open box for a PEM file. Null when closed. */
     pickPem: () => call<string | null>('ssh_pick_pem'),
   },
+  /** Tasks as files (app/src/files.rs). Each Save or Open box returns null when cancelled. */
+  files: {
+    /** Saves a task as a recipe file. Returns where. */
+    exportTask: (id: number) => call<string | null>('recipe_export', { id }),
+    /** Opens a recipe file and shows what it would add. Nothing is saved yet. */
+    openTask: () => call<ImportView | null>('recipe_open'),
+    /** Adds an imported task, off. Returns its id. */
+    importTask: (recipe: Recipe) => call<number>('recipe_import', { recipe }),
+    backUp: () => call<BackupSaved | null>('backup_save'),
+    /** Opens a backup and works out what restoring it would do. */
+    openBackup: () => call<BackupView | null>('backup_open'),
+    restore: (path: string, fingerprint: string) => call<Restored>('backup_restore', { path, fingerprint }),
+    /** Saves the diagnostics text file for a bug report. Returns where. */
+    saveDiagnostics: () => call<string | null>('diagnostics_save'),
+  },
+  /** Checking for a newer Handyman (app/src/updates.rs). */
+  updates: {
+    state: () => call<UpdateState>('update_state'),
+    check: () => call<UpdateView>('update_check'),
+    /** Opens a release's page in the browser. */
+    open: (page: string) => call<null>('update_open', { page }),
+  },
   /** Whether the first-run setup is done. */
   setupDone: () => call<boolean>('setup_state'),
-  /** Finishes the first-run setup, turning on the tasks picked and off the others. */
-  finishSetup: (turnOn: number[], turnOff: number[] = []) => call<null>('setup_finish', { turnOn, turnOff }),
+  /** Finishes the first-run setup: turns on the tasks picked and off the others, and sets the daily update check. */
+  finishSetup: (turnOn: number[], turnOff: number[] = [], checkForUpdates: boolean | null = null) =>
+    call<null>('setup_finish', { turnOn, turnOff, checkForUpdates }),
   /** The size and free space of the drive Windows is on. Null if it can't be read. */
   driveSpace: () => call<DriveSpace | null>('drive_space'),
   neverTouch: {

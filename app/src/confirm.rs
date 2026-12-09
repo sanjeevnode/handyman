@@ -150,7 +150,7 @@ fn open_window(app: &AppHandle) {
         }
         #[cfg(not(windows))]
         Ok(_) => {}
-        Err(error) => eprintln!("Handyman: the confirmation box couldn't open: {error}"),
+        Err(error) => log::warn!("the confirmation box couldn't open: {error}"),
     }
 }
 
@@ -300,7 +300,7 @@ fn go(app: &AppHandle, id: u64, ticks: Option<Ticks>) {
         if let Some(ticks) = ticks.or(current.ticks) {
             current.ticks = Some(ticks);
             if let Err(error) = remember(app, &mut request, ticks) {
-                eprintln!("Handyman: the ticks couldn't be saved: {error}");
+                log::warn!("the ticks couldn't be saved: {error}");
             }
         }
         current.stage = Stage::Working {

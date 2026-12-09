@@ -10,6 +10,8 @@ export type ModuleAction = {
   release: 'v1' | 'v1.1';
   guard: 'none' | 'preview' | 'confirm';
   needsAdmin: boolean;
+  /** It runs what the step says, such as a command. Such a task from a file stays off until turned on. */
+  runsCode?: boolean;
 };
 
 /** A module as the app reports it. */
@@ -27,6 +29,8 @@ type ModulesContextValue = {
   modules: ModuleState[];
   isOn: (id: string) => boolean;
   setOn: (id: string, on: boolean) => Promise<void>;
+  /** Reads the modules again, such as after a restore changed which are on. */
+  reload: () => Promise<void>;
   problem: string | null;
 };
 
@@ -71,8 +75,8 @@ export function ModulesProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<ModulesContextValue>(
-    () => ({ modules, isOn: (id) => modules.some((m) => m.id === id && m.on), setOn, problem }),
-    [modules, setOn, problem],
+    () => ({ modules, isOn: (id) => modules.some((m) => m.id === id && m.on), setOn, reload: load, problem }),
+    [modules, setOn, load, problem],
   );
 
   return <ModulesContext.Provider value={value}>{children}</ModulesContext.Provider>;

@@ -44,7 +44,7 @@ function Shell() {
   let current: string;
   if (route.page === 'task' && 'taskId' in route) {
     current = 'tasks';
-    screen = <TaskDetails key={route.taskId ?? 'new'} taskId={route.taskId} copied={route.copied} />;
+    screen = <TaskDetails key={route.taskId ?? 'new'} taskId={route.taskId} copied={route.copied} imported={route.imported} />;
   } else if (route.page === 'check' && 'taskId' in route && route.taskId !== null) {
     current = 'tasks';
     screen = <Check key={route.taskId} taskId={route.taskId} />;

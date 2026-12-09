@@ -12,6 +12,8 @@ mod actions;
 mod clock;
 mod commands;
 mod confirm;
+mod files;
+mod logfile;
 mod machine;
 mod memory;
 mod pause;
@@ -20,6 +22,7 @@ mod ssh;
 mod tasks;
 mod timer;
 mod tray;
+mod updates;
 mod watcher;
 mod worker;
 
@@ -42,6 +45,9 @@ const STARTED_BY_WINDOWS: &str = "--autostart";
 
 /// The app's id before version 0.3, which named its data folder.
 const OLD_IDENTIFIER: &str = "io.github.sanjeevnode.handyman";
+
+/// The log's folder, in the data folder.
+pub const LOG_FOLDER: &str = "logs";
 
 /// The database's file and the two SQLite keeps beside it while it is open.
 const DATABASE_FILES: [&str; 3] = ["handyman.db", "handyman.db-wal", "handyman.db-shm"];
@@ -96,6 +102,16 @@ fn main() {
         .setup(|app| {
             let data_folder = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_folder)?;
+            logfile::start(&data_folder.join(LOG_FOLDER));
+            log::info!(
+                "Handyman {} started{}",
+                app.package_info().version,
+                if std::env::args().any(|arg| arg == STARTED_BY_WINDOWS) {
+                    " with Windows"
+                } else {
+                    ""
+                }
+            );
             if let Ok(roaming) = app.path().data_dir() {
                 bring_old_data(&roaming.join(OLD_IDENTIFIER), &data_folder);
             }
@@ -207,6 +223,16 @@ fn main() {
             ssh::ssh_agent_on,
             ssh::ssh_git_use_windows,
             ssh::ssh_pick_pem,
+            files::recipe_export,
+            files::recipe_open,
+            files::recipe_import,
+            files::backup_save,
+            files::backup_open,
+            files::backup_restore,
+            files::diagnostics_save,
+            updates::update_check,
+            updates::update_state,
+            updates::update_open,
         ])
         .build(tauri::generate_context!())
         .expect("Handyman could not start");

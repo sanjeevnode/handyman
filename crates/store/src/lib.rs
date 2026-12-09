@@ -189,6 +189,33 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Every setting, by key.
+    pub fn settings(&self) -> Result<Vec<(String, String)>> {
+        let mut query = self.conn.prepare("SELECT key, value FROM settings ORDER BY key")?;
+        let rows = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Forgets one setting, so it goes back to its usual value.
+    pub fn remove_setting(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    /// Runs `work` as one change: if it returns an error, everything it changed in the
+    /// database is undone. Calls inside `work` use this store as usual.
+    pub fn in_one_go<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let change = self.conn.unchecked_transaction().map_err(StoreError::from)?;
+        let done = work()?;
+        change.commit().map_err(StoreError::from)?;
+        Ok(done)
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +236,38 @@ mod tests {
         store.set_setting("autostart_asked", "yes").unwrap();
         store.set_setting("autostart_asked", "no").unwrap();
         assert_eq!(store.setting("autostart_asked").unwrap().as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn settings_are_listed_and_removed() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting("b", "2").unwrap();
+        store.set_setting("a", "1").unwrap();
+        assert_eq!(
+            store.settings().unwrap(),
+            [("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]
+        );
+        store.remove_setting("a").unwrap();
+        assert_eq!(store.setting("a").unwrap(), None);
+    }
+
+    #[test]
+    fn a_change_in_one_go_is_undone_when_it_fails() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting("kept", "before").unwrap();
+        let failed: std::result::Result<(), StoreError> = store.in_one_go(|| {
+            store.set_setting("kept", "during")?;
+            store.set_setting("new", "1")?;
+            Err(StoreError::TooNew { found: 0, known: 0 })
+        });
+        assert!(failed.is_err());
+        assert_eq!(store.setting("kept").unwrap().as_deref(), Some("before"));
+        assert_eq!(store.setting("new").unwrap(), None);
+
+        store
+            .in_one_go(|| -> Result<()> { store.set_setting("kept", "after") })
+            .unwrap();
+        assert_eq!(store.setting("kept").unwrap().as_deref(), Some("after"));
     }
 
     #[test]

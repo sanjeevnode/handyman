@@ -1,5 +1,5 @@
 import { enable } from '@tauri-apps/plugin-autostart';
-import { Power, TriangleAlert } from 'lucide-react';
+import { Power, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
@@ -38,6 +38,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [tasks, setTasks] = useState<TaskView[] | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [startWithWindows, setStartWithWindows] = useState(true);
+  // Off unless the user turns it on: nothing leaves the PC by itself.
+  const [checkForUpdates, setCheckForUpdates] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -58,7 +60,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     setProblem(null);
     try {
       const unpicked = (tasks ?? []).filter((task) => !picked.has(task.id)).map((task) => task.id);
-      await api.finishSetup([...picked], unpicked);
+      await api.finishSetup([...picked], unpicked, checkForUpdates);
       if (inApp && startWithWindows) await enable().catch(() => undefined);
       onDone();
     } catch (error) {
@@ -114,6 +116,13 @@ export function Setup({ onDone }: { onDone: () => void }) {
       <Group title="Startup">
         <Row icon={Power} title="Start Handyman when Windows starts" description="It starts quietly in the tray, so tasks that run at startup or on a schedule don't wait for you.">
           <Switch label="Start Handyman when Windows starts" checked={startWithWindows} onCheckedChange={setStartWithWindows} showState />
+        </Row>
+        <Row
+          icon={RefreshCw}
+          title="Check for updates every day"
+          description="Asks GitHub once a day whether a new version is out, and tells you. Off unless you turn it on; Settings has a button to check any time."
+        >
+          <Switch label="Check for updates every day" checked={checkForUpdates} onCheckedChange={setCheckForUpdates} showState />
         </Row>
       </Group>
 

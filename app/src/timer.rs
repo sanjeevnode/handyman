@@ -131,7 +131,7 @@ fn wait(app: &AppHandle, id: u64) {
         }
         drop(at);
         if let Err(error) = crate::actions::run_action(app, "shutDown", StartedBy::Timer) {
-            eprintln!("Handyman: the shutdown timer couldn't start: {error}");
+            log::warn!("the shutdown timer couldn't start: {error}");
         }
         changed(app);
         return;
