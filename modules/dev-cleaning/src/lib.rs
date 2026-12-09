@@ -335,13 +335,18 @@ fn delete_build_folder(item: &PlanItem, path: &Path, cx: &WorkContext<'_>) -> Ve
             "The project changed after the preview, so it was left.".into(),
         )];
     }
-    let removal = delete_forever(path, None, &|| cx.stop.is_stopped());
-    if removal.already_gone {
-        return vec![ItemOutcome::Skipped("It was already gone.".into())];
+    // Windows won't rename a folder while a program has a file in it open, so a rename
+    // first finds a build folder in use before any of it is deleted. If anything inside
+    // stays after all, it gets its name back.
+    let parked = parked_name(path);
+    if let Err(error) = fs::rename(path, &parked) {
+        return vec![ItemOutcome::Skipped(in_use(&error))];
     }
+    let removal = delete_forever(&parked, None, &|| cx.stop.is_stopped());
     if removal.complete() {
         return vec![ItemOutcome::Done { freed: removal.freed }];
     }
+    let _ = fs::rename(&parked, path);
     let mut outcomes = Vec::new();
     if removal.freed > 0 {
         outcomes.push(ItemOutcome::Done { freed: removal.freed });
@@ -354,6 +359,26 @@ fn delete_build_folder(item: &PlanItem, path: &Path, cx: &WorkContext<'_>) -> Ve
         left => format!("{left} things inside were left. {why}"),
     }));
     outcomes
+}
+
+/// A free name next to the folder, such as `node_modules.handyman-1`, to delete it under.
+fn parked_name(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    (1..)
+        .map(|n| path.with_file_name(format!("{name}.handyman-{n}")))
+        .find(|parked| fs::symlink_metadata(parked).is_err())
+        .expect("some number is free")
+}
+
+/// Why a build folder couldn't be set aside to delete, in plain words.
+fn in_use(error: &std::io::Error) -> String {
+    // 5 is "access denied" and 32 "in use by another process", which Windows gives when
+    // a program has a file in the folder open.
+    if error.kind() == std::io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32) {
+        "A program has something in it open, so it was left. It goes next time.".into()
+    } else {
+        format!("It couldn't be removed: {error}.")
+    }
 }
 
 fn report_each(index: usize, outcomes: Vec<ItemOutcome>, report: &mut dyn FnMut(usize, ItemOutcome)) {

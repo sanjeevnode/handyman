@@ -339,6 +339,24 @@ fn deletes_the_planned_folders_and_nothing_else() {
     assert!(s.path("shop/src/app.js").exists());
     assert!(s.path("shop/package.json").exists());
     assert!(s.path("api/Cargo.toml").exists());
+    // Nothing is left behind under another name.
+    let mut left: Vec<String> = fs::read_dir(s.path("shop"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["package.json", "src"]);
+}
+
+#[test]
+fn a_free_name_is_found_to_delete_under() {
+    let s = Setup::new();
+    s.file("shop/node_modules/a.js", 10, 30);
+    s.file("shop/node_modules.handyman-1/b.js", 10, 30);
+    assert_eq!(
+        s.relative(&parked_name(&s.path("shop/node_modules"))),
+        "shop/node_modules.handyman-2"
+    );
 }
 
 #[test]

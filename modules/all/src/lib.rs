@@ -72,7 +72,11 @@ mod tests {
               "do":   [{ "type": "cleanProjectFolders", "roots": ["D:\\code"], "projectTypes": ["node"] }]
             }"#;
         // Folders must be full paths, and D:\code is only one on Windows.
-        let example = if cfg!(windows) { example.to_string() } else { example.replace(r"D:\\code", "/code") };
+        let example = if cfg!(windows) {
+            example.to_string()
+        } else {
+            example.replace(r"D:\\code", "/code")
+        };
         let recipe = Recipe::from_json(&example).unwrap();
         let registry = registry();
         assert_eq!(registry.check_recipe(&recipe, |_| true), Ok(()));

@@ -313,8 +313,11 @@ impl Scan<'_> {
                 continue;
             }
             // Packages, environments and hidden tool folders: never the project's own work,
-            // and often huge.
-            if lower.starts_with('.') || matches!(lower.as_str(), "node_modules" | "venv" | "__pycache__") {
+            // and often huge. So is a build folder Handyman was deleting when it stopped.
+            if lower.starts_with('.')
+                || matches!(lower.as_str(), "node_modules" | "venv" | "__pycache__")
+                || lower.contains(".handyman-")
+            {
                 continue;
             }
             if depth < MAX_DEPTH {
