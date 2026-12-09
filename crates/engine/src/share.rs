@@ -13,7 +13,7 @@ use handyman_tasks::{FORMAT, Recipe, Trigger};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{EngineError, Result, never_touch_list, save_task, shortcut_tasks, updates};
+use crate::{EngineError, Result, icons, never_touch_list, save_task, shortcut_tasks, updates};
 
 /// The largest recipe or backup file Handyman reads. A backup of a few hundred tasks is
 /// well under it.
@@ -24,7 +24,7 @@ pub const BACKUP_FORMAT: u32 = 1;
 
 /// Settings that describe this moment rather than the user's choices. They stay out of
 /// backups, and a restore keeps them as they are.
-const NOT_BACKED_UP: &[&str] = &["tasks.paused", updates::CHECKED_AT, updates::TOLD];
+const NOT_BACKED_UP: &[&str] = &["tasks.paused", updates::CHECKED_AT, updates::TOLD, icons::ICONS];
 
 /// Set once the first-run setup is done. A restore marks it done.
 const SETUP_DONE: &str = "setup.done";
@@ -37,6 +37,40 @@ pub fn recipe_file(store: &Store, id: i64) -> Result<String> {
     recipe.format = FORMAT;
     recipe.builtin = None;
     Ok(recipe.to_json()? + "\n")
+}
+
+/// Names Windows keeps for devices, which no file can have, with or without an ending.
+const RESERVED_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
+    "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// A task's name made safe as a file name, without its ending: no characters Windows
+/// refuses, no dots or spaces at the end, at most 80 characters.
+pub fn safe_file_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    let safe: String = safe.chars().take(80).collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe.is_empty() {
+        "Task".into()
+    } else if RESERVED_NAMES
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(safe))
+    {
+        format!("{safe} task")
+    } else {
+        safe.into()
+    }
 }
 
 /// An imported recipe as it would be saved, with what was changed on the way in.
@@ -99,6 +133,17 @@ fn welcome(store: &Store, mut recipe: Recipe) -> Result<Incoming> {
             "Its shortcut, {keys}, already runs \"{}\", so it comes without one.",
             other.name
         ));
+    }
+    if recipe.shortcut_dont_ask() {
+        for trigger in &mut recipe.when {
+            if let Trigger::Shortcut { dont_ask, .. } = trigger {
+                *dont_ask = false;
+            }
+        }
+        notes.push(
+            "Its shortcut asks before it runs, as every new one does. You can change that in Settings, under Keyboard shortcuts."
+                .into(),
+        );
     }
     Ok(Incoming { recipe, notes })
 }
@@ -386,7 +431,10 @@ mod tests {
 
     fn with_shortcut(mut recipe: Recipe, name: &str, keys: &str) -> Recipe {
         recipe.name = name.into();
-        recipe.when = vec![Trigger::Shortcut { keys: keys.into() }];
+        recipe.when = vec![Trigger::Shortcut {
+            keys: keys.into(),
+            dont_ask: false,
+        }];
         recipe
     }
 
@@ -449,6 +497,38 @@ mod tests {
     }
 
     #[test]
+    fn an_imported_shortcut_asks_first() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut file = with_shortcut(delete_files_recipe("C:\\a"), "Off", "Ctrl+Alt+O");
+        file.steps = vec![handyman_tasks::Step::new("fakeShutDown")];
+        file.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+O".into(),
+            dont_ask: true,
+        }];
+        let incoming = read_recipe(&store, &registry, &file.to_json().unwrap()).unwrap();
+        assert!(!incoming.recipe.shortcut_dont_ask());
+        assert_eq!(incoming.recipe.shortcut().unwrap().to_string(), "Ctrl+Alt+O");
+        assert_eq!(incoming.notes.len(), 1);
+        assert!(incoming.notes[0].contains("asks before it runs"));
+        let task = import_recipe(&store, &registry, &file, now()).unwrap();
+        assert!(!Recipe::from_json(&task.recipe).unwrap().shortcut_dont_ask());
+    }
+
+    #[test]
+    fn task_names_become_safe_file_names() {
+        assert_eq!(safe_file_name("Clear Temp folder"), "Clear Temp folder");
+        assert_eq!(safe_file_name("Back up: D:\\code / *.rs?"), "Back up D code .rs");
+        assert_eq!(safe_file_name("Tidy..."), "Tidy");
+        assert_eq!(safe_file_name("   "), "Task");
+        assert_eq!(safe_file_name(&"a".repeat(200)).len(), 80);
+        assert_eq!(safe_file_name(&format!("{}.  x", "a".repeat(79))), "a".repeat(79));
+        assert_eq!(safe_file_name("NUL"), "NUL task");
+        assert_eq!(safe_file_name("com1"), "com1 task");
+        assert_eq!(safe_file_name("Console"), "Console");
+    }
+
+    #[test]
     fn a_recipe_that_cant_be_used_says_why() {
         let (store, registry, _dir) = setup();
         let store = store.into_inner().unwrap();
@@ -482,6 +562,7 @@ mod tests {
         crate::set_task_enabled(&store, task.id, false, now()).unwrap();
         store.set_setting("safety.neverTouch", r#"["C:\\Photos"]"#).unwrap();
         store.set_setting("tasks.paused", r#"{"until":null}"#).unwrap();
+        store.set_setting(icons::ICONS, "[]").unwrap();
         store.set_setting("broken", "not json").unwrap();
         store.add_task("Unreadable", true, "{", now()).unwrap();
 

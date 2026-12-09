@@ -318,13 +318,18 @@ function Shortcuts() {
     );
   };
 
+  const setDontAsk = (taskId: number, dontAsk: boolean) => {
+    setProblem(null);
+    api.shortcuts.setDontAsk(taskId, dontAsk).then(load, (error) => setProblem(errorText(error)));
+  };
+
   const own = (list ?? []).filter((item) => item.taskId === null);
   const tasks = (list ?? []).filter((item) => item.taskId !== null);
 
   return (
     <Group
       title="Keyboard shortcuts"
-      description="They work anywhere in Windows, with this window closed. Change a task's keys in the task."
+      description="They work anywhere in Windows, with this window closed. Change a task's keys in the task. Turning off Ask first lets the keys shut down or close apps at once."
     >
       {own.map((item) => {
         const open = editing?.id === item.id;
@@ -376,11 +381,31 @@ function Shortcuts() {
           icon={Keyboard}
           title={item.name}
           description={
-            item.problem ? <span className="text-danger-text">{item.problem}</span> : item.on ? 'Runs the task' : 'The task is off'
+            item.problem ? (
+              <span className="text-danger-text">{item.problem}</span>
+            ) : !item.on ? (
+              'The task is off'
+            ) : item.dontAsk === null ? (
+              'Runs the task'
+            ) : item.dontAsk ? (
+              'Runs the task at once, without asking'
+            ) : (
+              'Asks in the confirmation box first'
+            )
           }
           onClick={() => go({ page: 'task', taskId: item.taskId })}
         >
           {item.keys && <Keys keys={item.keys} className={item.on ? undefined : 'opacity-50'} />}
+          {item.dontAsk !== null && item.taskId !== null && (
+            <span className="ml-2 flex items-center gap-3">
+              <span className="text-soft">Ask first</span>
+              <Switch
+                label={`Ask before ${item.name} runs from its keys`}
+                checked={!item.dontAsk}
+                onCheckedChange={(ask) => setDontAsk(item.taskId!, !ask)}
+              />
+            </span>
+          )}
         </Row>
       ))}
       {problem && <p className="m-0 px-4 py-3 text-caption text-danger-text">{problem}</p>}

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod apps;
+mod links;
 mod powershell;
 mod web;
 pub use apps::{
@@ -23,6 +24,7 @@ pub use apps::{
     is_running, lock, memory, open_apps, power_off, program_name, programs, run_quietly, still_open, suspend,
     vpn_connections,
 };
+pub use links::{Link, make_link};
 pub use powershell::{AsAdmin, powershell_encoded, run_as_admin};
 pub use web::{fetch_text, open_link, windows_version};
 
@@ -38,6 +40,8 @@ pub enum KnownFolder {
     Pictures,
     /// Where Win + PrtScn and the Snipping Tool save, usually `Pictures\Screenshots`.
     Screenshots,
+    /// The user's own Programs folder in the Start menu.
+    StartMenu,
 }
 
 /// Where a known folder is on this PC. Asks Windows, so a folder that was moved is found
@@ -55,6 +59,7 @@ pub fn known_folder(folder: KnownFolder) -> Option<PathBuf> {
             KnownFolder::Downloads => home.join("Downloads"),
             KnownFolder::Pictures => home.join("Pictures"),
             KnownFolder::Screenshots => home.join("Pictures").join("Screenshots"),
+            KnownFolder::StartMenu => home.join("Start Menu").join("Programs"),
         })
     }
 }
@@ -197,7 +202,7 @@ mod imp {
     };
     use windows::Win32::UI::Shell::{
         FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Profile,
-        FOLDERID_Screenshots, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        FOLDERID_Programs, FOLDERID_Screenshots, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -278,6 +283,7 @@ mod imp {
             KnownFolder::Downloads => FOLDERID_Downloads,
             KnownFolder::Pictures => FOLDERID_Pictures,
             KnownFolder::Screenshots => FOLDERID_Screenshots,
+            KnownFolder::StartMenu => FOLDERID_Programs,
         };
         // SAFETY: `id` is a valid GUID that lives for the whole call. On success Windows
         // returns a NUL-terminated string it allocated, which is copied and then freed

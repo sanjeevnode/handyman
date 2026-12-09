@@ -13,6 +13,7 @@ mod clock;
 mod commands;
 mod confirm;
 mod files;
+mod icons;
 mod logfile;
 mod machine;
 mod memory;
@@ -30,7 +31,7 @@ use std::sync::Mutex;
 
 use std::path::Path;
 
-use handyman_engine::{RunRequest, make_ready_made_tasks, startup_tasks};
+use handyman_engine::{RunRequest, make_ready_made_tasks, startup_tasks, task_to_run};
 use handyman_module::Registry;
 use handyman_store::{Store, Timestamp};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
@@ -76,6 +77,7 @@ pub struct AppState {
 pub fn tasks_changed(app: &AppHandle) {
     shortcuts::sync(app);
     watcher::sync(app);
+    icons::sync(app);
     tray::refresh(app);
 }
 
@@ -88,10 +90,16 @@ fn main() {
     }
     let app = tauri::Builder::default()
         // Opening Handyman again (from the Start menu, say) shows the window that is
-        // already running instead of starting a second copy.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = open_main_window(app);
-        }))
+        // already running instead of starting a second copy. A task's icon runs its task
+        // there, in the background, and the window stays as it is.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, args, _cwd| match task_to_run(&args) {
+                Some(task_id) => icons::run(app, task_id),
+                None => {
+                    let _ = open_main_window(app);
+                }
+            },
+        ))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -124,6 +132,8 @@ fn main() {
             // Ready-made tasks from modules this copy hasn't met before. They start off.
             make_ready_made_tasks(&store, &modules, Timestamp::now())?;
             let started_by_windows = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
+            // A task's icon started Handyman: it runs that task and stays in the tray.
+            let icon_task = task_to_run(&std::env::args().collect::<Vec<_>>());
             // A pause saved before ("for an hour", "until turned back on") still holds.
             let paused = handyman_engine::paused(&store, Timestamp::now())?.is_some();
             let at_startup = if started_by_windows && !paused {
@@ -148,11 +158,14 @@ fn main() {
             for task in at_startup {
                 state.worker.queue(RunRequest::new(task.task_id, task.started_by));
             }
+            if let Some(task_id) = icon_task {
+                icons::run(app.handle(), task_id);
+            }
             clock::start(app.handle().clone());
 
             tray::create(app.handle())?;
 
-            if !started_by_windows {
+            if !started_by_windows && icon_task.is_none() {
                 open_main_window(app.handle())?;
             }
             Ok(())
@@ -177,6 +190,8 @@ fn main() {
             tasks::task_get,
             tasks::task_save,
             tasks::task_duplicate,
+            icons::task_icons,
+            icons::task_icon_set,
             tasks::task_delete,
             tasks::task_set_enabled,
             tasks::activity_undo,
@@ -190,6 +205,7 @@ fn main() {
             shortcuts::shortcuts_pause,
             shortcuts::shortcuts_list,
             shortcuts::app_shortcut_set,
+            shortcuts::shortcut_dont_ask_set,
             commands::app_lists_get,
             commands::app_lists_set,
             confirm::confirm_state,

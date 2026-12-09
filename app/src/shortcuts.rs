@@ -10,9 +10,14 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use handyman_engine::{RunRequest, StartedBy, app_shortcuts, lock, module_is_on, set_app_shortcut, shortcut_tasks};
+use handyman_engine::{
+    RunRequest, StartedBy, app_shortcuts, lock, module_is_on, needs_yes, set_app_shortcut, set_shortcut_dont_ask,
+    shortcut_tasks,
+};
 use handyman_mod_shortcuts::{Target, app_shortcuts as usual_app_shortcuts};
+use handyman_store::Timestamp;
 use handyman_tasks::Keys;
+use handyman_tasks::Recipe;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -100,7 +105,7 @@ pub fn sync(app: &AppHandle) {
             );
             continue;
         }
-        let task_id = task.task_id;
+        let (task_id, dont_ask) = (task.task_id, task.dont_ask);
         let registered = task
             .keys
             .hotkey_text()
@@ -110,7 +115,7 @@ pub fn sync(app: &AppHandle) {
                 global
                     .on_shortcut(shortcut, move |app, _shortcut, event| {
                         if event.state == ShortcutState::Pressed {
-                            run(app, task_id);
+                            run(app, task_id, dont_ask);
                         }
                     })
                     .map_err(|error| error.to_string())
@@ -180,6 +185,9 @@ pub struct ShortcutView {
     task_id: Option<i64>,
     /// The task is on, so its shortcut works.
     on: bool,
+    /// For a task that asks before it runs (shut down, close everything): whether its keys
+    /// run it without asking. None for every other shortcut.
+    dont_ask: Option<bool>,
     problem: Option<String>,
 }
 
@@ -197,10 +205,26 @@ pub fn shortcuts_list(app: AppHandle) -> Vec<ShortcutView> {
             keys: keys.map(|keys| keys.to_string()),
             usual: Some(usual.to_string()),
             task_id: None,
+            dont_ask: None,
             problem: app_problems.get(id).cloned(),
         })
         .collect();
     let tasks = shortcut_tasks(&lock(&state.store), false).unwrap_or_default();
+    let asks: Vec<i64> = {
+        let store = lock(&state.store);
+        tasks
+            .iter()
+            .filter(|task| {
+                store
+                    .task(task.task_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|row| Recipe::from_json(&row.recipe).ok())
+                    .is_some_and(|recipe| needs_yes(&state.modules, &recipe))
+            })
+            .map(|task| task.task_id)
+            .collect()
+    };
     let enabled: Vec<i64> = shortcut_tasks(&lock(&state.store), true)
         .unwrap_or_default()
         .iter()
@@ -213,6 +237,7 @@ pub fn shortcuts_list(app: AppHandle) -> Vec<ShortcutView> {
         usual: None,
         task_id: Some(task.task_id),
         on: enabled.contains(&task.task_id),
+        dont_ask: asks.contains(&task.task_id).then_some(task.dont_ask),
         problem: state.shortcuts.problem(task.task_id),
     }));
     list
@@ -234,12 +259,28 @@ pub fn app_shortcut_set(app: AppHandle, id: String, keys: Option<String>) -> Res
 }
 
 /// Runs a task because its shortcut was pressed. It runs in the background like any other
-/// run, and its result shows as a notification: the window never opens for it.
-fn run(app: &AppHandle, task_id: i64) {
+/// run, and its result shows as a notification: the window never opens for it. With
+/// `dont_ask`, a task that shuts down or closes apps goes ahead without the confirmation
+/// box, as the user chose in Settings.
+fn run(app: &AppHandle, task_id: i64, dont_ask: bool) {
+    let request = RunRequest {
+        confirmed: dont_ask,
+        ..RunRequest::new(task_id, StartedBy::Shortcut)
+    };
     // Holding the keys down, or pressing them twice, runs it once.
-    app.state::<AppState>()
-        .worker
-        .queue(RunRequest::new(task_id, StartedBy::Shortcut));
+    app.state::<AppState>().worker.queue(request);
+}
+
+/// Lets a task's shortcut run it without the confirmation box, or makes it ask again.
+#[tauri::command]
+pub fn shortcut_dont_ask_set(app: AppHandle, task_id: i64, dont_ask: bool) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        set_shortcut_dont_ask(&lock(&state.store), &state.modules, task_id, dont_ask, Timestamp::now())
+            .map_err(|error| error.to_string())?;
+    }
+    crate::tasks_changed(&app);
+    Ok(())
 }
 
 fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

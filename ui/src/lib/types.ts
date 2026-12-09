@@ -20,7 +20,8 @@ export type Trigger =
   | { type: 'startup' }
   | ({ type: 'schedule' } & Schedule)
   | { type: 'newFile'; folder: string }
-  | { type: 'shortcut'; keys: string };
+  /** With dontAsk, a task that shuts down or closes apps runs from its keys without the confirmation box. */
+  | { type: 'shortcut'; keys: string; dontAsk?: boolean };
 
 export type Condition =
   | { type: 'pluggedIn' }
@@ -176,8 +177,16 @@ export type ShortcutView = {
   usual: string | null;
   taskId: number | null;
   on: boolean;
+  /** For a task that asks before it runs: whether its keys run it without asking. Null otherwise. */
+  dontAsk: boolean | null;
   problem: string | null;
 };
+
+/** Where a task's shortcut icon can go. */
+export type IconPlace = 'desktop' | 'startMenu';
+
+/** Where a task's shortcut icons are. */
+export type IconsView = { desktop: boolean; startMenu: boolean };
 
 /** What Close everything never closes, and what else it closes. Program names, lowercase. */
 export type AppLists = { neverClose: string[]; alsoClose: string[] };

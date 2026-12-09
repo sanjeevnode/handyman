@@ -52,8 +52,14 @@ pub enum Trigger {
     Schedule(Schedule),
     /// A new file arrives in a folder.
     NewFile { folder: String },
-    /// A global keyboard shortcut, such as "Win+Ctrl+Alt+1".
-    Shortcut { keys: String },
+    /// A global keyboard shortcut, such as "Win+Ctrl+Alt+1". With `dont_ask`, a task
+    /// that shuts down, restarts, signs out or closes apps runs at once from these keys,
+    /// without the confirmation box. Written only when set.
+    Shortcut {
+        keys: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dont_ask: bool,
+    },
 }
 
 /// When a scheduled task runs.
@@ -201,9 +207,16 @@ impl Recipe {
     /// The task's keyboard shortcut, if it has one that can be used.
     pub fn shortcut(&self) -> Option<Keys> {
         self.when.iter().find_map(|trigger| match trigger {
-            Trigger::Shortcut { keys } => Keys::parse(keys).ok(),
+            Trigger::Shortcut { keys, .. } => Keys::parse(keys).ok(),
             _ => None,
         })
+    }
+
+    /// Whether the task's keyboard shortcut runs it without the confirmation box.
+    pub fn shortcut_dont_ask(&self) -> bool {
+        self.when
+            .iter()
+            .any(|trigger| matches!(trigger, Trigger::Shortcut { dont_ask: true, .. }))
     }
 
     /// The folders the task watches for new files, as written (they can hold %VARS%).
@@ -256,7 +269,7 @@ impl Recipe {
                         return Err(RecipeError::NoDays);
                     }
                 }
-                Trigger::Shortcut { keys } => {
+                Trigger::Shortcut { keys, .. } => {
                     Keys::parse(keys).map_err(RecipeError::BadShortcut)?;
                 }
                 Trigger::NewFile { folder } if folder.trim().is_empty() => {
@@ -292,6 +305,28 @@ mod tests {
       "if":   [{ "type": "projectNotChangedFor", "days": 14 }],
       "do":   [{ "type": "cleanProjectFolders", "roots": ["D:\\code"], "projectTypes": ["node"] }]
     }"#;
+
+    #[test]
+    fn dont_ask_is_written_only_when_set() {
+        let mut recipe = Recipe::from_json(DOC_EXAMPLE).unwrap();
+        recipe.when = vec![Trigger::Shortcut {
+            keys: "Win+Ctrl+Alt+S".into(),
+            dont_ask: false,
+        }];
+        let json = recipe.to_json().unwrap();
+        assert!(json.contains(r#""type": "shortcut""#) && !json.contains("dontAsk"));
+        assert!(!recipe.shortcut_dont_ask());
+
+        recipe.when = vec![Trigger::Shortcut {
+            keys: "Win+Ctrl+Alt+S".into(),
+            dont_ask: true,
+        }];
+        let json = recipe.to_json().unwrap();
+        assert!(json.contains(r#""dontAsk": true"#));
+        let read = Recipe::from_json(&json).unwrap();
+        assert!(read.shortcut_dont_ask());
+        assert_eq!(read.shortcut().unwrap().to_string(), "Win+Ctrl+Alt+S");
+    }
 
     #[test]
     fn reads_the_doc_example() {

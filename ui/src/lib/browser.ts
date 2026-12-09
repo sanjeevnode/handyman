@@ -16,6 +16,7 @@ import type {
   Recipe,
   RunResult,
   RunRow,
+  IconsView,
   ShortcutView,
   SshOverview,
   SshServer,
@@ -437,6 +438,9 @@ const SHARED_RECIPE: Recipe = {
 };
 let ownFiles: OwnFiles = 'recycleBin';
 const appKeys: Record<string, string | null> = {};
+
+/** Each task's shortcut icons, as the stand-in keeps them. */
+const taskIcons = new Map<number, IconsView>();
 const APP_SHORTCUTS: [string, string, string][] = [
   ['quick', 'Quick menu', 'Win+Ctrl+Alt+H'],
   ['timer', 'Shutdown timer', 'Win+Ctrl+Alt+T'],
@@ -510,16 +514,31 @@ function quickItems(): QuickItem[] {
   return items;
 }
 
+/** Whether a task asks before it runs: it shuts down, restarts, signs out or closes apps. */
+function needsYes(recipe: Recipe): boolean {
+  const guards = new Map(MODULES.flatMap((module) => module.actions).map((action) => [action.kind, action.guard]));
+  return recipe.do.some((step) => guards.get(step.type) === 'confirm');
+}
+
 function shortcutList(): ShortcutView[] {
   const own = APP_SHORTCUTS.map(([id, name, usual]) => {
     const keys = id in appKeys ? appKeys[id] : usual;
-    return { id, name, keys, usual, taskId: null, on: keys !== null, problem: null };
+    return { id, name, keys, usual, taskId: null, on: keys !== null, dontAsk: null, problem: null };
   });
   const fromTasks = tasks
     .filter((task) => task.recipe?.when.some((when) => when.type === 'shortcut'))
     .map((task) => {
-      const when = task.recipe!.when.find((w) => w.type === 'shortcut') as { type: 'shortcut'; keys: string };
-      return { id: `task:${task.id}`, name: task.name, keys: when.keys, usual: null, taskId: task.id, on: task.enabled, problem: null };
+      const when = task.recipe!.when.find((w) => w.type === 'shortcut') as { type: 'shortcut'; keys: string; dontAsk?: boolean };
+      return {
+        id: `task:${task.id}`,
+        name: task.name,
+        keys: when.keys,
+        usual: null,
+        taskId: task.id,
+        on: task.enabled,
+        dontAsk: needsYes(task.recipe!) ? (when.dontAsk ?? false) : null,
+        problem: null,
+      };
     });
   return [...own, ...fromTasks];
 }
@@ -858,6 +877,21 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       case 'app_shortcut_set':
         appKeys[args.id as string] = (args.keys as string | null) ?? null;
         return null;
+      case 'shortcut_dont_ask_set': {
+        const task = find(args.taskId as number);
+        if (!task.recipe || !needsYes(task.recipe)) throw `${task.name} doesn't ask before it runs, so there's nothing to turn off.`;
+        task.recipe.when = task.recipe.when.map((when) => (when.type === 'shortcut' ? { ...when, dontAsk: args.dontAsk as boolean } : when));
+        return null;
+      }
+      case 'task_icons':
+        return (taskIcons.get(args.taskId as number) ?? { desktop: false, startMenu: false }) as T;
+      case 'task_icon_set': {
+        find(args.taskId as number);
+        const now = taskIcons.get(args.taskId as number) ?? { desktop: false, startMenu: false };
+        const next = { ...now, [args.place as string]: args.on as boolean };
+        taskIcons.set(args.taskId as number, next);
+        return next as T;
+      }
       case 'confirm_state':
         return sampleAsking();
       case 'confirm_yes':

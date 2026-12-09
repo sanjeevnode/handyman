@@ -9,6 +9,8 @@ import type {
   BackupSaved,
   BackupView,
   GeneralSettings,
+  IconPlace,
+  IconsView,
   ImportView,
   Asking,
   Kept,
@@ -74,6 +76,14 @@ export const api = {
     list: () => call<ShortcutView[]>('shortcuts_list'),
     /** Changes one of Handyman's own shortcuts; null turns it off. */
     set: (id: string, keys: string | null) => call<null>('app_shortcut_set', { id, keys }),
+    /** Lets a task's keys run it without the confirmation box, or makes them ask again. */
+    setDontAsk: (taskId: number, dontAsk: boolean) => call<null>('shortcut_dont_ask_set', { taskId, dontAsk }),
+  },
+  /** A task's shortcut icons on the desktop and in the Start menu (app/src/icons.rs). */
+  icons: {
+    get: (taskId: number) => call<IconsView>('task_icons', { taskId }),
+    /** Makes the icon, or deletes it. Happens at once. */
+    set: (taskId: number, place: IconPlace, on: boolean) => call<IconsView>('task_icon_set', { taskId, place, on }),
   },
   /** The confirmation box (app/src/confirm.rs). */
   confirm: {

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use handyman_module::{AppLists, NeverTouch, OwnFiles, Registry};
+use handyman_module::{AppLists, Guard, NeverTouch, OwnFiles, Registry};
 use handyman_safety::same_path;
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
 use handyman_tasks::{Keys, Recipe, RecipeError, Trigger};
@@ -248,7 +248,7 @@ fn copy_name(store: &Store, name: &str) -> Result<String> {
 fn with_tidy_shortcut(recipe: &Recipe) -> Recipe {
     let mut recipe = recipe.clone();
     for trigger in &mut recipe.when {
-        if let Trigger::Shortcut { keys } = trigger
+        if let Trigger::Shortcut { keys, .. } = trigger
             && let Ok(tidy) = Keys::parse(keys)
         {
             *keys = tidy.to_string();
@@ -263,6 +263,8 @@ pub struct ShortcutTask {
     pub task_id: i64,
     pub name: String,
     pub keys: Keys,
+    /// The keys run it without the confirmation box.
+    pub dont_ask: bool,
 }
 
 /// The tasks with a keyboard shortcut: only those that are on, or all of them.
@@ -272,14 +274,55 @@ pub fn shortcut_tasks(store: &Store, only_on: bool) -> Result<Vec<ShortcutTask>>
         .into_iter()
         .filter(|task| task.enabled || !only_on)
         .filter_map(|task| {
-            let keys = Recipe::from_json(&task.recipe).ok()?.shortcut()?;
+            let recipe = Recipe::from_json(&task.recipe).ok()?;
             Some(ShortcutTask {
                 task_id: task.id,
                 name: task.name,
-                keys,
+                keys: recipe.shortcut()?,
+                dont_ask: recipe.shortcut_dont_ask(),
             })
         })
         .collect())
+}
+
+/// Whether the task asks for a yes before it runs: it shuts down, restarts, signs out or
+/// closes apps. Only these can run from their keys without asking.
+pub fn needs_yes(registry: &Registry, recipe: &Recipe) -> bool {
+    recipe.steps.iter().any(|step| {
+        registry
+            .action(&step.kind)
+            .is_some_and(|action| action.guard == Guard::Confirm)
+    })
+}
+
+/// Lets a task's keyboard shortcut run it without the confirmation box, or makes it ask
+/// again. Only for a task that asks: deleting files never skips its checks this way.
+pub fn set_shortcut_dont_ask(
+    store: &Store,
+    registry: &Registry,
+    id: i64,
+    dont_ask: bool,
+    now: Timestamp,
+) -> Result<TaskRow> {
+    let task = store.task(id)?.ok_or(EngineError::NoTask(id))?;
+    let mut recipe = Recipe::from_json(&task.recipe)?;
+    if dont_ask && !needs_yes(registry, &recipe) {
+        return Err(EngineError::Plan(format!(
+            "{} doesn't ask before it runs, so there's nothing to turn off.",
+            task.name
+        )));
+    }
+    let mut found = false;
+    for trigger in &mut recipe.when {
+        if let Trigger::Shortcut { dont_ask: flag, .. } = trigger {
+            *flag = dont_ask;
+            found = true;
+        }
+    }
+    if !found {
+        return Err(EngineError::Plan(format!("{} has no keyboard shortcut.", task.name)));
+    }
+    save_task(store, registry, Some(id), &recipe, now)
 }
 
 /// A task that runs when a new file arrives in a folder.
@@ -398,6 +441,7 @@ mod tests {
         let mut recipe = delete_files_recipe("C:\\a");
         recipe.when = vec![Trigger::Shortcut {
             keys: "Win+Ctrl+Alt+D".into(),
+            dont_ask: false,
         }];
         recipe.builtin = Some("delete-files".into());
         let original = save_task(&store, &registry, None, &recipe, now()).unwrap();
@@ -488,7 +532,10 @@ mod tests {
         let with_keys = |name: &str, keys: &str| {
             let mut recipe = delete_files_recipe(&dir.path().display().to_string());
             recipe.name = name.into();
-            recipe.when = vec![Trigger::Shortcut { keys: keys.into() }];
+            recipe.when = vec![Trigger::Shortcut {
+                keys: keys.into(),
+                dont_ask: false,
+            }];
             recipe
         };
         let first = save_task(&store, &registry, None, &with_keys("First", "alt+ctrl+k"), now()).unwrap();
@@ -556,5 +603,45 @@ mod tests {
         set_module_on(&store, "power", false).unwrap();
         assert_eq!(modules_on(&store, &registry).unwrap(), ["files"]);
         assert!(!module_is_on(&store, &registry, "nope").unwrap());
+    }
+
+    #[test]
+    fn only_a_task_that_asks_can_skip_asking() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut off = delete_files_recipe("C:\\a");
+        off.name = "Off".into();
+        off.steps = vec![handyman_tasks::Step::new("fakeShutDown")];
+        off.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+O".into(),
+            dont_ask: false,
+        }];
+        assert!(needs_yes(&registry, &off));
+        let task = save_task(&store, &registry, None, &off, now()).unwrap();
+
+        let changed = set_shortcut_dont_ask(&store, &registry, task.id, true, now()).unwrap();
+        assert!(Recipe::from_json(&changed.recipe).unwrap().shortcut_dont_ask());
+        let listed = shortcut_tasks(&store, false).unwrap();
+        assert!(listed[0].dont_ask);
+        let back = set_shortcut_dont_ask(&store, &registry, task.id, false, now()).unwrap();
+        assert!(!Recipe::from_json(&back.recipe).unwrap().shortcut_dont_ask());
+
+        // Deleting files always keeps its checks, and a task needs keys to have this.
+        let mut files = delete_files_recipe("C:\\b");
+        files.when = off.when.clone();
+        files.when[0] = Trigger::Shortcut {
+            keys: "Ctrl+Alt+F".into(),
+            dont_ask: false,
+        };
+        assert!(!needs_yes(&registry, &files));
+        let files = save_task(&store, &registry, None, &files, now()).unwrap();
+        let error = set_shortcut_dont_ask(&store, &registry, files.id, true, now()).unwrap_err();
+        assert!(error.to_string().contains("doesn't ask"), "{error}");
+        let mut keyless = off.clone();
+        keyless.name = "Keyless".into();
+        keyless.when = vec![Trigger::Button];
+        let keyless = save_task(&store, &registry, None, &keyless, now()).unwrap();
+        let error = set_shortcut_dont_ask(&store, &registry, keyless.id, true, now()).unwrap_err();
+        assert!(error.to_string().contains("no keyboard shortcut"), "{error}");
     }
 }

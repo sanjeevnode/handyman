@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use handyman_engine::{
     Incoming, LARGEST_FILE, RestorePlan, backup_file, general, import_recipe, lock, make_backup, modules_on,
     never_touch_list, own_files, paused, plan_restore, read_backup, read_recipe, recipe_file, restore_backup,
+    safe_file_name,
 };
 use handyman_store::Timestamp;
 use handyman_tasks::Recipe;
@@ -43,27 +44,6 @@ fn text(error: impl ToString) -> String {
 
 fn today() -> jiff::ZonedDateTime {
     Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC))
-}
-
-/// A task's name made safe as a file name.
-fn file_name(name: &str) -> String {
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
-    let safe = safe.trim_end_matches(['.', ' ']);
-    if safe.is_empty() {
-        "Task".into()
-    } else {
-        safe.chars().take(80).collect()
-    }
 }
 
 /// Asks where to save, with Windows' Save box. None when cancelled.
@@ -118,7 +98,8 @@ pub async fn recipe_export(app: AppHandle, id: i64) -> Answer<Option<String>> {
         let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
         (recipe_file(&store, id).map_err(text)?, task.name)
     };
-    let Some(path) = save_where(&app, "Export task", format!("{}.json", file_name(&name)), TASK_FILES).await? else {
+    let file_name = format!("{}.json", safe_file_name(&name));
+    let Some(path) = save_where(&app, "Export task", file_name, TASK_FILES).await? else {
         return Ok(None);
     };
     write_file(&path, &file)?;
@@ -397,15 +378,6 @@ fn diagnostics(app: &AppHandle) -> Answer<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn task_names_become_safe_file_names() {
-        assert_eq!(file_name("Clear Temp folder"), "Clear Temp folder");
-        assert_eq!(file_name("Back up: D:\\code / *.rs?"), "Back up D code .rs");
-        assert_eq!(file_name("Tidy..."), "Tidy");
-        assert_eq!(file_name("   "), "Task");
-        assert_eq!(file_name(&"a".repeat(200)).len(), 80);
-    }
 
     #[test]
     fn the_fingerprint_changes_with_the_file() {

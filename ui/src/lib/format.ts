@@ -158,4 +158,6 @@ export const STARTED_BY: Record<string, string> = {
   schedule: 'On schedule',
   newFile: 'New file',
   shortcut: 'Keyboard shortcut',
+  icon: 'Shortcut icon',
+  timer: 'Shutdown timer',
 };

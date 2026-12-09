@@ -122,7 +122,15 @@ impl Module for Power {
             .iter()
             .map(|&(id, name, kind, keys)| Recipe {
                 enabled: true,
-                ..Recipe::ready_made(id, name, Trigger::Shortcut { keys: keys.into() }, Step::new(kind))
+                ..Recipe::ready_made(
+                    id,
+                    name,
+                    Trigger::Shortcut {
+                        keys: keys.into(),
+                        dont_ask: false,
+                    },
+                    Step::new(kind),
+                )
             })
             .collect()
     }

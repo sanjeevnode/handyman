@@ -1,4 +1,4 @@
-import { BatteryCharging, CalendarClock, Code, Coffee, Copy, FileOutput, FolderInput, HardDrive, Keyboard, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
+import { BatteryCharging, CalendarClock, Code, Coffee, Copy, FileOutput, FolderInput, HardDrive, Keyboard, LayoutGrid, Monitor, Play, Plus, Power, Tag, ToggleRight, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Dialog } from '@/components/Dialog';
@@ -14,7 +14,7 @@ import { SHORT_DAY } from '@/lib/format';
 import { useModules, type ModuleAction, type ModuleState } from '@/lib/modules';
 import { useNav } from '@/lib/nav';
 import { actionsByKind, iconFor } from '@/lib/owners';
-import { WEEKDAYS, type Condition, type Recipe, type Schedule, type Trigger } from '@/lib/types';
+import { WEEKDAYS, type Condition, type IconPlace, type IconsView, type Recipe, type Schedule, type Trigger } from '@/lib/types';
 import { useRun } from '@/lib/useRun';
 import { isBuilt } from '@/modules';
 
@@ -36,9 +36,14 @@ function keysOf(recipe: Recipe): string {
   return shortcut?.type === 'shortcut' ? shortcut.keys : '';
 }
 
+/** Whether the task's keys run it without asking, as set in Settings. Kept when the keys change. */
+function dontAskOf(recipe: Recipe): boolean {
+  return recipe.when.some((t) => t.type === 'shortcut' && t.dontAsk === true);
+}
+
 /** Both back into one list. Running it yourself always works, so "button" goes when there is a shortcut. */
-function joinWhen(primary: Primary, keys: string): Trigger[] {
-  const shortcut: Trigger[] = keys.trim() ? [{ type: 'shortcut', keys: keys.trim() }] : [];
+function joinWhen(primary: Primary, keys: string, dontAsk = false): Trigger[] {
+  const shortcut: Trigger[] = keys.trim() ? [{ type: 'shortcut', keys: keys.trim(), ...(dontAsk ? { dontAsk } : {}) }] : [];
   if (primary.type === 'button' && shortcut.length) return shortcut;
   return [primary, ...shortcut];
 }
@@ -84,6 +89,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
   const builtin = !!draft.builtin;
   const primary = primaryOf(draft);
   const keys = keysOf(draft);
+  const dontAsk = dontAskOf(draft);
   const hasProjects = draft.do.some((step) => step.type === 'cleanProjectFolders');
   const finds = draft.do.some((step) => actions.get(step.type)?.guard === 'preview');
   const back = () => go({ page: 'tasks' });
@@ -197,7 +203,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
           title="Runs"
           below={
             primary.type === 'schedule' ? (
-              <ScheduleForm schedule={primary} onChange={(schedule) => update({ when: joinWhen({ type: 'schedule', ...schedule }, keys) })} />
+              <ScheduleForm schedule={primary} onChange={(schedule) => update({ when: joinWhen({ type: 'schedule', ...schedule }, keys, dontAsk) })} />
             ) : primary.type === 'newFile' ? (
               <div className="flex flex-col gap-1.5">
                 <label className="flex items-center gap-2">
@@ -206,7 +212,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
                     className="w-full max-w-[420px] font-mono text-code"
                     placeholder="C:\Users\you\Downloads"
                     value={primary.folder}
-                    onChange={(event) => update({ when: joinWhen({ type: 'newFile', folder: event.target.value }, keys) })}
+                    onChange={(event) => update({ when: joinWhen({ type: 'newFile', folder: event.target.value }, keys, dontAsk) })}
                   />
                 </label>
                 <span className="text-caption text-muted">
@@ -220,7 +226,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
             aria-label="When it runs"
             className="w-[260px]"
             value={primary.type}
-            onChange={(event) => update({ when: joinWhen(newPrimary(event.target.value as Primary['type']), keys) })}
+            onChange={(event) => update({ when: joinWhen(newPrimary(event.target.value as Primary['type']), keys, dontAsk) })}
           >
             <option value="button">Only when I run it</option>
             <option value="startup">When the PC starts</option>
@@ -232,9 +238,11 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
           icon={Keyboard}
           title="Keyboard shortcut"
           description="Runs it from anywhere, without opening Handyman."
-          below={<KeyRecorder keys={keys} onChange={(next) => update({ when: joinWhen(primary, next) })} />}
+          below={<KeyRecorder keys={keys} onChange={(next) => update({ when: joinWhen(primary, next, dontAsk) })} />}
         />
       </Group>
+
+      {taskId !== null && <TaskIcons taskId={taskId} />}
 
       <Group
         title="What it does"
@@ -331,6 +339,50 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
         </Dialog>
       )}
     </Page>
+  );
+}
+
+/** The task's icons on the desktop and in the Start menu. Each switch acts at once, not on Save. */
+function TaskIcons({ taskId }: { taskId: number }) {
+  const [icons, setIcons] = useState<IconsView | null>(null);
+  const [busy, setBusy] = useState<IconPlace | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.icons.get(taskId).then(setIcons, (error) => setProblem(errorText(error)));
+  }, [taskId]);
+
+  const set = (place: IconPlace, on: boolean) => {
+    setBusy(place);
+    setProblem(null);
+    api.icons
+      .set(taskId, place, on)
+      .then(setIcons, (error) => setProblem(errorText(error)))
+      .finally(() => setBusy(null));
+  };
+
+  return (
+    <Group title="Shortcut icons" description="A click runs the task in the background, like its keyboard shortcut. These change at once.">
+      <Row icon={Monitor} title="On the desktop" description="Double-click it to run the task.">
+        <Switch
+          label="Icon on the desktop"
+          checked={icons?.desktop ?? false}
+          disabled={!icons || busy !== null}
+          onCheckedChange={(on) => set('desktop', on)}
+          showState
+        />
+      </Row>
+      <Row icon={LayoutGrid} title="In the Start menu" description="In the Handyman tasks folder. Right-click it there to pin it to Start or the taskbar.">
+        <Switch
+          label="Icon in the Start menu"
+          checked={icons?.startMenu ?? false}
+          disabled={!icons || busy !== null}
+          onCheckedChange={(on) => set('startMenu', on)}
+          showState
+        />
+      </Row>
+      {problem && <p className="m-0 px-4 py-3 text-caption text-danger-text">{problem}</p>}
+    </Group>
   );
 }
 

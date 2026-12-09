@@ -9,6 +9,7 @@
 
 mod conditions;
 mod due;
+mod icons;
 mod plan;
 mod prefs;
 mod run;
@@ -27,6 +28,10 @@ use serde::{Deserialize, Serialize};
 pub use conditions::{Machine, unmet_condition};
 pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
+pub use icons::{
+    ICONS, Icon, IconChange, Place, RUN_TASK, START_MENU_FOLDER, icon_changes, icon_file_name, icons, run_arguments,
+    set_icons, task_to_run, taskbar_id,
+};
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use prefs::{
     FEWEST_ACTIVITY_DAYS, General, Paused, app_shortcuts, forget_old_runs, general, last_settings, paused,
@@ -35,13 +40,13 @@ pub use prefs::{
 pub use run::{ACTION, RunRequest, RunResult, Runner};
 pub use saved::{
     Choices, NewFileTask, ShortcutTask, add_never_touch, app_lists, choices, duplicate_task, finish_setup,
-    make_ready_made_tasks, module_is_on, modules_on, never_touch_list, never_touch_rules, new_file_tasks, own_files,
-    remove_never_touch, save_task, set_app_lists, set_module_on, set_own_files, set_task_enabled, setup_done,
-    shortcut_tasks,
+    make_ready_made_tasks, module_is_on, modules_on, needs_yes, never_touch_list, never_touch_rules, new_file_tasks,
+    own_files, remove_never_touch, save_task, set_app_lists, set_module_on, set_own_files, set_shortcut_dont_ask,
+    set_task_enabled, setup_done, shortcut_tasks,
 };
 pub use share::{
     BACKUP_FORMAT, Backup, Incoming, LARGEST_FILE, RestorePlan, Restored, backup_file, import_recipe, make_backup,
-    plan_restore, read_backup, read_recipe, recipe_file, restore_backup,
+    plan_restore, read_backup, read_recipe, recipe_file, restore_backup, safe_file_name,
 };
 pub use undo::{Undone, undo_activity};
 pub use updates::{
@@ -65,6 +70,8 @@ pub enum StartedBy {
     Shortcut,
     /// The shutdown timer ran out.
     Timer,
+    /// The task's icon on the desktop, in the Start menu or on the taskbar.
+    Icon,
 }
 
 impl StartedBy {
@@ -76,13 +83,14 @@ impl StartedBy {
             StartedBy::NewFile => "newFile",
             StartedBy::Shortcut => "shortcut",
             StartedBy::Timer => "timer",
+            StartedBy::Icon => "icon",
         }
     }
 
     /// The user asked for this run just now, so they can be asked things, and the
     /// task's conditions (plugged in, idle) don't hold it back.
     pub fn by_the_user(self) -> bool {
-        matches!(self, StartedBy::Button | StartedBy::Shortcut)
+        matches!(self, StartedBy::Button | StartedBy::Shortcut | StartedBy::Icon)
     }
 }
 
