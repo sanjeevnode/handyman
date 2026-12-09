@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { Plus } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Textarea } from '@/components/ui/input';
+import { api } from '@/lib/api';
 import type { Step } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { actionUi, type Field } from '@/modules';
@@ -44,13 +46,21 @@ export function StepFields({ step, onChange }: { step: Step; onChange: (step: St
   return (
     <div className="flex flex-col gap-3">
       {fields.map((field) => (
-        <FieldInput key={field.key} field={field} value={step[field.key]} onChange={(value) => onChange({ ...step, [field.key]: value })} />
+        <FieldInput
+          key={field.key}
+          kind={step.type}
+          field={field}
+          value={step[field.key]}
+          onChange={(value) => onChange({ ...step, [field.key]: value })}
+        />
       ))}
     </div>
   );
 }
 
-function FieldInput({ field, value, onChange }: { field: Field; value: unknown; onChange: (value: unknown) => void }) {
+type FieldProps = { kind: string; field: Field; value: unknown; onChange: (value: unknown) => void };
+
+function FieldInput({ kind, field, value, onChange }: FieldProps) {
   switch (field.type) {
     case 'days':
     case 'number': {
@@ -95,18 +105,25 @@ function FieldInput({ field, value, onChange }: { field: Field; value: unknown; 
           />
         </label>
       );
-    case 'lines':
+    case 'lines': {
+      const lines = Array.isArray(value) ? (value as string[]) : [];
       return (
-        <label className="flex flex-col gap-1.5">
-          <span className="text-soft">{field.label}</span>
-          <Textarea
-            className="w-full max-w-[560px] font-mono text-code"
-            placeholder={field.placeholder}
-            value={Array.isArray(value) ? value.join('\n') : ''}
-            onChange={(e) => onChange(e.target.value.split('\n'))}
-          />
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-soft">{field.label}</span>
+            <Textarea
+              className="w-full max-w-[560px] font-mono text-code"
+              placeholder={field.placeholder}
+              value={lines.join('\n')}
+              onChange={(e) => onChange(e.target.value.split('\n'))}
+            />
+          </label>
+          {field.suggest && (
+            <Suggestions kind={kind} setting={field.key} have={lines} onAdd={(line) => onChange([...lines.filter((l) => l.trim()), line])} />
+          )}
+        </div>
       );
+    }
     case 'choices': {
       const picked = Array.isArray(value) ? (value as string[]) : [];
       return (
@@ -146,6 +163,41 @@ function FieldInput({ field, value, onChange }: { field: Field; value: unknown; 
         </Checkbox>
       );
   }
+}
+
+/** The module's suggestions for a list setting that aren't in it yet, each added with a click. */
+function Suggestions({ kind, setting, have, onAdd }: { kind: string; setting: string; have: string[]; onAdd: (line: string) => void }) {
+  const [found, setFound] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .suggestions(kind, setting)
+      .then((values) => live && setFound(values))
+      .catch(() => live && setFound([]));
+    return () => {
+      live = false;
+    };
+  }, [kind, setting]);
+
+  const listed = new Set(have.map((line) => line.trim().toLowerCase()));
+  const left = found.filter((value) => !listed.has(value.toLowerCase()));
+  if (left.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-caption text-muted">Found on this PC</span>
+      {left.map((value) => (
+        <button
+          key={value}
+          type="button"
+          onClick={() => onAdd(value)}
+          className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-control)] border border-field bg-raised px-2 font-mono text-code text-soft transition-colors duration-150 hover:bg-[#3c3c41] hover:text-ink"
+        >
+          <Plus size={14} strokeWidth={1.5} aria-hidden />
+          {value}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** Ready to save: list settings without blank lines, and empty optional settings left out. */

@@ -14,7 +14,9 @@ use handyman_module::{
     ActionInfo, Change, Guard, ItemOutcome, Module, ModuleInfo, PlanItem, SkippedItem, StepPlan, WorkContext, settings,
 };
 use handyman_ops::{BinItem, RecycleBin, SystemRecycleBin, delete_forever};
-use handyman_safety::{cloud_folder, is_cloud_placeholder, is_partial_download, last_touched, real_path};
+use handyman_safety::{
+    cloud_folder, expand_vars as expand, is_cloud_placeholder, is_partial_download, last_touched, real_path,
+};
 use handyman_tasks::{Recipe, Schedule, Step, Trigger, Weekday};
 use handyman_win::KnownFolder;
 use jiff::{SignedDuration, Timestamp};
@@ -593,27 +595,6 @@ fn folder_name(path: &Path) -> String {
 fn sort(plan: &mut StepPlan) {
     plan.items
         .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
-}
-
-/// Expands `%NAME%` variables, such as `%USERPROFILE%\ShareX\Screenshots`. Unknown names
-/// stay as they are.
-fn expand(folder: &str) -> PathBuf {
-    let mut out = String::new();
-    let mut rest = folder.trim();
-    while let Some(start) = rest.find('%') {
-        let Some(len) = rest[start + 1..].find('%') else {
-            break;
-        };
-        let name = &rest[start + 1..start + 1 + len];
-        out.push_str(&rest[..start]);
-        match std::env::var(name) {
-            Ok(value) if !name.is_empty() => out.push_str(&value),
-            _ => out.push_str(&rest[start..start + len + 2]),
-        }
-        rest = &rest[start + len + 2..];
-    }
-    out.push_str(rest);
-    PathBuf::from(out)
 }
 
 #[cfg(test)]

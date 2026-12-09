@@ -111,6 +111,13 @@ pub trait Module: Send + Sync {
     /// The message is shown to the user, so write it as a plain sentence.
     fn check_step(&self, step: &Step) -> Result<(), String>;
 
+    /// Values worth offering for one setting of an action, such as the folders on this
+    /// PC that hold projects. The task screen shows them next to the setting.
+    fn suggestions(&self, kind: &str, setting: &str) -> Vec<String> {
+        let _ = (kind, setting);
+        Vec::new()
+    }
+
     /// Works out what a step would change, without changing anything. Only called with
     /// a step that passed [`Module::check_step`]. Error messages are shown as they are, so
     /// write each as a plain sentence that says what failed, such as "Couldn't read the
@@ -230,6 +237,13 @@ impl Registry {
     pub fn owner_of(&self, kind: &str) -> Option<&dyn Module> {
         self.modules()
             .find(|module| module.actions().iter().any(|action| action.kind == kind))
+    }
+
+    /// Values worth offering for one setting of an action, from the module that owns it.
+    pub fn suggestions(&self, kind: &str, setting: &str) -> Vec<String> {
+        self.owner_of(kind)
+            .map(|module| module.suggestions(kind, setting))
+            .unwrap_or_default()
     }
 
     /// The details of an action type.

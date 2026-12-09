@@ -1,5 +1,5 @@
 import { enable } from '@tauri-apps/plugin-autostart';
-import { Power } from 'lucide-react';
+import { Power, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
@@ -13,8 +13,11 @@ import { iconFor, ownerOf } from '@/lib/owners';
 import { inApp } from '@/lib/tauri';
 import type { TaskView } from '@/lib/types';
 
-/** Ready-made tasks that are safe for everyone, so the setup suggests them. */
-const SUGGESTED = ['clear-temp', 'empty-recycle-bin'];
+/**
+ * Ready-made tasks the setup suggests: safe for everyone, or (project folders) only
+ * touching things that are made again when needed, in projects left for two weeks.
+ */
+const SUGGESTED = ['clear-temp', 'empty-recycle-bin', 'clean-project-folders'];
 
 /**
  * The first-run setup: pick which ready-made tasks Handyman does, and whether it starts
@@ -33,7 +36,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
       (list) => {
         const ready = list.filter((task) => task.recipe?.builtin);
         setTasks(ready);
-        setPicked(new Set(ready.filter((task) => task.enabled || SUGGESTED.includes(task.recipe!.builtin!)).map((task) => task.id)));
+        const suggested = (task: TaskView) => !task.problem && SUGGESTED.includes(task.recipe!.builtin!);
+        setPicked(new Set(ready.filter((task) => task.enabled || suggested(task)).map((task) => task.id)));
       },
       (error) => setProblem(errorText(error)),
     );
@@ -67,16 +71,31 @@ export function Setup({ onDone }: { onDone: () => void }) {
         description="Pick the chores Handyman does for you. They run in the background, even with this window closed, and each one ends with a short notification. You can change any of them later in Tasks."
       />
 
-      <Group title="Ready-made tasks" description="Screenshots and Downloads go to the Recycle Bin, so you can get them back. Temp files are deleted for good.">
+      <Group title="Ready-made tasks" description="Screenshots and Downloads go to the Recycle Bin, so you can get them back. Temp files and build folders are deleted for good: apps and build tools make them again when needed.">
         {tasks === null && !problem && <p className="m-0 px-4 py-5 text-muted">Loading…</p>}
         {tasks?.map((task) => (
           <Row
             key={task.id}
             icon={iconFor(ownerOf(task.recipe, modules)?.id)}
             title={task.name}
-            description={task.recipe ? <RunsLine recipe={task.recipe} then={doesText(task.recipe)} /> : undefined}
+            description={
+              <span className="flex flex-col gap-0.5">
+                {task.recipe && <RunsLine recipe={task.recipe} then={doesText(task.recipe)} />}
+                {task.problem && (
+                  <span className="flex items-start gap-1.5 text-warn">
+                    <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> {task.problem} You can do this later in Tasks.
+                  </span>
+                )}
+              </span>
+            }
           >
-            <Switch label={task.name} checked={picked.has(task.id)} onCheckedChange={(on) => pick(task.id, on)} showState />
+            <Switch
+              label={task.name}
+              checked={picked.has(task.id)}
+              disabled={!!task.problem}
+              onCheckedChange={(on) => pick(task.id, on)}
+              showState
+            />
           </Row>
         ))}
       </Group>

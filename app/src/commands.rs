@@ -75,6 +75,13 @@ pub fn drive_space() -> Option<DriveSpace> {
     })
 }
 
+/// Values worth offering for one setting of an action, such as the folders on this PC
+/// that hold projects.
+#[tauri::command]
+pub fn step_suggestions(state: State<'_, AppState>, kind: String, setting: String) -> Vec<String> {
+    state.modules.suggestions(&kind, &setting)
+}
+
 /// A module as the Settings screen shows it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

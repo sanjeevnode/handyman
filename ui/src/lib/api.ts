@@ -29,7 +29,8 @@ export const api = {
   activity: (runId: number) => call<ActivityRow[]>('run_activity', { id: runId }),
   /** Space freed this month, and in each of the last eight weeks (Monday to Sunday), oldest first. */
   totals: () => call<{ freedThisMonth: number; freedByWeek: number[] }>('activity_totals'),
-  /** The never-touch list: folders and files Handyman never deletes or moves. */
+  /** Values worth offering for one setting of an action, such as the code folders on this PC. */
+  suggestions: (kind: string, setting: string) => call<string[]>('step_suggestions', { kind, setting }),
   shortcuts: {
     /** Pauses the keyboard shortcuts while new keys are recorded, or brings them back. */
     pause: (paused: boolean) => call<null>('shortcuts_pause', { paused }),

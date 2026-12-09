@@ -7,7 +7,7 @@ use handyman_module::{Module, Registry};
 pub fn all() -> Vec<Box<dyn Module>> {
     vec![
         Box::new(handyman_mod_cleaning::Cleaning::new()),
-        Box::new(handyman_mod_dev_cleaning::DevCleaning),
+        Box::new(handyman_mod_dev_cleaning::DevCleaning::new()),
         Box::new(handyman_mod_organising::Organising),
         Box::new(handyman_mod_power::Power),
         Box::new(handyman_mod_shortcuts::Shortcuts),
@@ -64,16 +64,16 @@ mod tests {
 
     #[test]
     fn the_architecture_doc_example_is_valid() {
-        let recipe = Recipe::from_json(
-            r#"{
+        let example = r#"{
               "format": 1,
               "name": "Clean old node_modules",
               "when": [{ "type": "schedule", "repeat": "weekly", "days": ["sun"], "time": "21:00" }],
               "if":   [{ "type": "projectNotChangedFor", "days": 14 }],
               "do":   [{ "type": "cleanProjectFolders", "roots": ["D:\\code"], "projectTypes": ["node"] }]
-            }"#,
-        )
-        .unwrap();
+            }"#;
+        // Folders must be full paths, and D:\code is only one on Windows.
+        let example = if cfg!(windows) { example.to_string() } else { example.replace(r"D:\\code", "/code") };
+        let recipe = Recipe::from_json(&example).unwrap();
         let registry = registry();
         assert_eq!(registry.check_recipe(&recipe, |_| true), Ok(()));
         assert_eq!(

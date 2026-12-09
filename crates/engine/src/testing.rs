@@ -72,12 +72,21 @@ impl Module for Files {
         ACTIONS
     }
     fn ready_made(&self) -> Vec<Recipe> {
-        vec![Recipe::ready_made(
-            "clear-junk",
-            "Clear junk",
-            Trigger::Startup,
-            Step::with_settings("deleteFiles", serde_json::json!({ "folder": "C:\\Junk" })),
-        )]
+        vec![
+            Recipe::ready_made(
+                "clear-junk",
+                "Clear junk",
+                Trigger::Startup,
+                Step::with_settings("deleteFiles", serde_json::json!({ "folder": "C:\\Junk" })),
+            ),
+            // Needs a folder from the user before it can run.
+            Recipe::ready_made(
+                "clear-somewhere",
+                "Clear somewhere",
+                Trigger::Button,
+                Step::new("deleteFiles"),
+            ),
+        ]
     }
     fn check_step(&self, step: &Step) -> Result<(), String> {
         settings::<Folder>(step).map(|_| ())

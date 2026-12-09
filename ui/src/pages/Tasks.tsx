@@ -120,6 +120,8 @@ function TaskRow({ task, busy, notice, onOpen, onCheck, onRun, onStop, onEnabled
   const { modules } = useModules();
   const recipe = task.recipe;
   const last = task.lastRun;
+  // A task that is off and not complete, such as one with no folder picked, is opened to fix first.
+  const blocked = !task.enabled && !!task.problem;
 
   return (
     <Row
@@ -165,11 +167,11 @@ function TaskRow({ task, busy, notice, onOpen, onCheck, onRun, onStop, onEnabled
           <Square /> Stop
         </Button>
       ) : (
-        <Button size="sm" variant="quiet" disabled={!recipe} aria-label={`Run ${task.name} now`} title="Run now" onClick={onRun}>
+        <Button size="sm" variant="quiet" disabled={!recipe || blocked} aria-label={`Run ${task.name} now`} title="Run now" onClick={onRun}>
           <Play /> Run
         </Button>
       )}
-      <Switch label={`${task.name} on`} checked={task.enabled} onCheckedChange={onEnabled} />
+      <Switch label={`${task.name} on`} checked={task.enabled} disabled={blocked} onCheckedChange={onEnabled} />
     </Row>
   );
 }

@@ -94,7 +94,7 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
       await api.save(taskId, {
         ...draft,
         name: draft.name.trim(),
-        if: hasProjects ? draft.if : draft.if.filter((c) => c.type !== 'projectNotChangedFor'),
+        if: projectConditions(draft.if, hasProjects),
         do: draft.do.map(tidyStep),
       });
       back();
@@ -333,6 +333,19 @@ function ScheduleForm({ schedule, onChange }: { schedule: Schedule; onChange: (s
   );
 }
 
+/** How long a project must be left before its build folders go, unless the task says. */
+const PROJECT_DAYS = 14;
+
+/**
+ * The conditions to save. A task that cleans project folders always has the project
+ * condition (the module applies 14 days without it, so it is written down); other tasks don't.
+ */
+function projectConditions(conditions: Condition[], hasProjects: boolean): Condition[] {
+  const others = conditions.filter((c) => c.type !== 'projectNotChangedFor');
+  if (!hasProjects) return others;
+  return [...others, find(conditions, 'projectNotChangedFor') ?? { type: 'projectNotChangedFor', days: PROJECT_DAYS }];
+}
+
 const find = <T extends Condition['type']>(conditions: Condition[], type: T) =>
   conditions.find((c) => c.type === type) as Extract<Condition, { type: T }> | undefined;
 
@@ -401,29 +414,21 @@ function Conditions({ conditions, showProjects, onChange }: { conditions: Condit
       {showProjects && (
         <Row
           icon={Code}
-          title="Only projects I haven't changed lately"
-          description="Leaves projects you're working on alone."
-          below={
-            projects && (
-              <label className="flex items-center gap-2">
-                <span className="text-soft">Not changed for</span>
-                <Input
-                  type="number"
-                  aria-label="Days unchanged"
-                  className="w-[84px]"
-                  value={projects.days}
-                  onChange={(e) => replace({ type: 'projectNotChangedFor', days: number(e.target.value) })}
-                />
-                <span className="text-soft">days</span>
-              </label>
-            )
-          }
+          title="Projects I haven't changed for"
+          description="Projects changed more recently keep their build folders, even when you run it yourself."
         >
-          <Switch
-            label="Only projects not changed lately"
-            checked={!!projects}
-            onCheckedChange={(on) => toggle('projectNotChangedFor', on, () => ({ type: 'projectNotChangedFor', days: 14 }))}
-          />
+          <label className="flex items-center gap-2">
+            <Input
+              type="number"
+              aria-label="Days unchanged"
+              className="w-[84px]"
+              value={projects?.days ?? PROJECT_DAYS}
+              onChange={(e) =>
+                onChange([...conditions.filter((c) => c.type !== 'projectNotChangedFor'), { type: 'projectNotChangedFor', days: number(e.target.value) }])
+              }
+            />
+            <span className="text-soft">days</span>
+          </label>
         </Row>
       )}
     </>

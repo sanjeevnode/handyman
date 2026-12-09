@@ -386,6 +386,27 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
+/// Expands `%NAME%` variables, such as `%USERPROFILE%\ShareX\Screenshots`. Unknown names
+/// stay as they are.
+pub fn expand_vars(folder: &str) -> PathBuf {
+    let mut out = String::new();
+    let mut rest = folder.trim();
+    while let Some(start) = rest.find('%') {
+        let Some(len) = rest[start + 1..].find('%') else {
+            break;
+        };
+        let name = &rest[start + 1..start + 1 + len];
+        out.push_str(&rest[..start]);
+        match std::env::var(name) {
+            Ok(value) if !name.is_empty() => out.push_str(&value),
+            _ => out.push_str(&rest[start..start + len + 2]),
+        }
+        rest = &rest[start + len + 2..];
+    }
+    out.push_str(rest);
+    PathBuf::from(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

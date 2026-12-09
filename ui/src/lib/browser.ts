@@ -82,7 +82,10 @@ export const MODULES: ModuleState[] = [
   },
 ];
 
-const weekly = (day: 'sun' | 'sat'): Trigger => ({ type: 'schedule', repeat: 'weekly', days: [day], time: '20:00', catchUp: true });
+const weekly = (day: 'sun' | 'sat', time = '20:00'): Trigger => ({ type: 'schedule', repeat: 'weekly', days: [day], time, catchUp: true });
+
+/** The folders the stand-in "finds" for project tasks, as the real module does from the PC. */
+const CODE_FOLDERS = ['C:\\Users\\you\\source\\repos', 'D:\\Projects', 'D:\\Work'];
 
 /** The ready-made tasks, as Handyman makes them, and one task of the user's own. */
 const recipes: Recipe[] = [
@@ -97,6 +100,15 @@ const recipes: Recipe[] = [
     if: [],
     do: [{ type: 'clearOldDownloads', olderThanDays: 30, types: ['installers', 'archives'] }],
     builtin: 'clear-old-downloads',
+  },
+  {
+    format: 1,
+    name: 'Clean project build folders',
+    enabled: true,
+    when: [weekly('sun', '21:00')],
+    if: [{ type: 'projectNotChangedFor', days: 14 }, { type: 'pluggedIn' }],
+    do: [{ type: 'cleanProjectFolders', roots: ['D:\\Projects', 'D:\\Work'] }],
+    builtin: 'clean-project-folders',
   },
   {
     format: 1,
@@ -117,16 +129,17 @@ const tasks: TaskView[] = recipes.map((recipe) => ({
   problem: null,
   waiting: null,
   lastRun: null,
-  nextRun: recipe.when[0]?.type === 'schedule' && recipe.enabled ? nextSunday() : null,
+  nextRun: recipe.when[0]?.type === 'schedule' && recipe.enabled ? nextSunday(recipe.when[0].time) : null,
   busy: false,
   createdAt: hoursAgo(1400),
   updatedAt: hoursAgo(1400),
 }));
 
-function nextSunday() {
+function nextSunday(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
   const date = new Date();
   date.setDate(date.getDate() + ((7 - date.getDay()) % 7 || 7));
-  date.setHours(20, 0, 0, 0);
+  date.setHours(hours, minutes, 0, 0);
   return date.toISOString().replace(/\.\d+Z$/, 'Z');
 }
 
@@ -255,33 +268,37 @@ function samplePlan(task: TaskView): TaskPlan {
       ],
     };
   }
-  const folders: [string, string, number, number][] = [
-    ['D:\\Projects\\shop-app', 'node_modules', 1.42, 41],
-    ['D:\\Work\\billing-api', 'target', 1.18, 30],
-    ['D:\\Projects\\habit-flutter', 'build', 0.94, 22],
-    ['D:\\Work\\admin-portal', 'node_modules', 0.72, 19],
-    ['D:\\Projects\\shop-app\\android', '.gradle', 0.68, 41],
-    ['D:\\Projects\\old-site', 'node_modules', 0.38, 210],
-    ['D:\\Projects\\habit-flutter', '.dart_tool', 0.31, 22],
-    ['D:\\Work\\reports', 'build', 0.27, 16],
+  const NODE = 'Made again by npm install and your next build.';
+  const FLUTTER = 'Made again by flutter pub get and your next build.';
+  const folders: [string, string, number, number, string][] = [
+    ['D:\\Projects\\shop-app', 'node_modules', 1.42, 41, NODE],
+    ['D:\\Work\\billing-api', 'target', 1.18, 30, 'Made again by your next cargo build.'],
+    ['D:\\Projects\\habit-flutter', 'build', 0.94, 22, FLUTTER],
+    ['D:\\Work\\admin-portal', 'node_modules', 0.72, 19, NODE],
+    ['D:\\Projects\\habit-flutter\\android', '.gradle', 0.68, 22, 'Made again by your next Gradle build.'],
+    ['D:\\Projects\\old-site', 'node_modules', 0.38, 210, NODE],
+    ['D:\\Projects\\habit-flutter', '.dart_tool', 0.31, 22, FLUTTER],
+    ['D:\\Work\\admin-portal', '.next', 0.12, 19, NODE],
+    ['D:\\Work\\invoices', 'obj', 0.09, 64, 'Made again by your next dotnet build.'],
+    ['D:\\Work\\invoices', 'bin', 0.07, 64, 'Made again by your next dotnet build.'],
   ];
   return {
     ...base,
     steps: [
       {
         ...planned,
-        items: folders.map(([folder, group, gb, days]) => ({
+        items: folders.map(([folder, group, gb, days, detail]) => ({
           change: 'deleteForever',
           path: `${folder}\\${group}`,
           to: null,
           group,
           bytes: Math.round(gb * GB),
           modified: hoursAgo(days * 24),
-          detail: null,
+          detail,
         })),
         skipped: [
-          { path: 'D:\\Projects\\shop-app\\node_modules\\.cache', why: 'In use by Visual Studio Code' },
-          { path: 'D:\\Work\\legacy\\bin', why: 'Has a .handyman-keep file' },
+          { path: 'D:\\Projects\\handyman', why: 'Changed today, so its build folders stay.' },
+          { path: 'D:\\Work\\checkout-web', why: 'Changed 3 days ago, so its build folders stay.' },
         ],
       },
     ],
@@ -422,6 +439,8 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         return null;
       case 'drive_space':
         return { drive: 'C:', totalBytes: 476 * GB, freeBytes: 212.4 * GB };
+      case 'step_suggestions':
+        return (args.kind === 'cleanProjectFolders' && args.setting === 'roots' ? CODE_FOLDERS : []) as T;
       case 'shortcuts_pause':
         return null;
       default:

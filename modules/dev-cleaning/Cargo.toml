@@ -9,11 +9,16 @@ publish.workspace = true
 
 [dependencies]
 handyman-module.workspace = true
+handyman-ops.workspace = true
+handyman-safety.workspace = true
+handyman-scan.workspace = true
 handyman-tasks.workspace = true
+jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

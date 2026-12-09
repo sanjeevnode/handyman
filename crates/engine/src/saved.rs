@@ -199,7 +199,17 @@ pub fn make_ready_made_tasks(store: &Store, registry: &Registry, now: Timestamp)
         if made.contains(&id) {
             continue;
         }
-        new.push(save_task(store, registry, None, &recipe, now)?);
+        let task = match save_task(store, registry, None, &recipe, now) {
+            Ok(task) => task,
+            // One that needs something from the user first, such as a folder this PC
+            // doesn't have, is still made. It starts off, and its line says what it needs.
+            Err(EngineError::Step(_)) => {
+                let task = store.add_task(recipe.name.trim(), false, &recipe.to_json()?, now)?;
+                store.task(task)?.ok_or(EngineError::NoTask(task))?
+            }
+            Err(error) => return Err(error),
+        };
+        new.push(task);
         made.push(id);
     }
     if !new.is_empty() {
@@ -255,11 +265,16 @@ mod tests {
         let (store, registry, _dir) = setup();
         let store = store.into_inner().unwrap();
         let made = make_ready_made_tasks(&store, &registry, now()).unwrap();
-        assert_eq!(made.len(), 1);
+        assert_eq!(made.len(), 2);
         assert_eq!(made[0].name, "Clear junk");
         assert!(!made[0].enabled);
         let recipe = Recipe::from_json(&made[0].recipe).unwrap();
         assert_eq!(recipe.builtin.as_deref(), Some("clear-junk"));
+        // Made even though it needs a folder first; the task list says so.
+        assert_eq!(made[1].name, "Clear somewhere");
+        assert!(!made[1].enabled);
+        let recipe = Recipe::from_json(&made[1].recipe).unwrap();
+        assert!(registry.check_recipe(&recipe, |_| true).is_err());
 
         assert!(make_ready_made_tasks(&store, &registry, now()).unwrap().is_empty());
         store.delete_task(made[0].id).unwrap();

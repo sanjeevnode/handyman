@@ -271,7 +271,10 @@ function ItemRow({
   onNeverTouch?: () => void;
 }) {
   const [folder, name] = splitPath(item.path ?? item.detail ?? '');
-  const changed = item.stepType === 'emptyRecycleBin' ? 'Deleted' : 'Last changed';
+  const changed =
+    item.stepType === 'emptyRecycleBin' ? 'Deleted' : item.stepType === 'cleanProjectFolders' ? 'Project last changed' : 'Last changed';
+  // With a path, the detail is a note on the item, such as how a build folder comes back.
+  const note = item.path && item.detail ? item.detail.replace(/\.$/, '') : null;
   return (
     <div className="group flex min-h-14 items-center gap-4 border-b border-line px-4 py-2 last:border-b-0">
       <Checkbox checked={!kept} onCheckedChange={(on) => onKeep(!on)} label={`Include ${item.path ?? ''}`} />
@@ -284,6 +287,7 @@ function ItemRow({
           {item.modified && `${changed} ${age(item.modified)} ago`}
           {item.change === 'toRecycleBin' && ' · to the Recycle Bin'}
           {item.change === 'move' && item.to && ` · to ${item.to}`}
+          {note && `${item.modified ? ' · ' : ''}${note}`}
         </span>
       </div>
       {isGuarded ? (

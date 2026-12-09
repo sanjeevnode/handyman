@@ -107,6 +107,7 @@ fn main() {
             commands::setup_state,
             commands::setup_finish,
             commands::drive_space,
+            commands::step_suggestions,
             commands::modules_list,
             commands::set_module_on,
             commands::never_touch_list,

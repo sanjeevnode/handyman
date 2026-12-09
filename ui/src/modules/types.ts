@@ -21,8 +21,11 @@ export type Field =
   | { key: string; type: 'days'; label: string; default: number; optional?: boolean }
   | { key: string; type: 'number'; label: string; suffix?: string; min?: number; max?: number; default?: number; optional?: boolean }
   | { key: string; type: 'text'; label: string; placeholder?: string; optional?: boolean; mono?: boolean }
-  /** A list of folders or other strings, one per line. */
-  | { key: string; type: 'lines'; label: string; placeholder?: string; optional?: boolean }
+  /**
+   * A list of folders or other strings, one per line. With `suggest`, the module's
+   * suggestions for this setting (such as the code folders on this PC) show below it.
+   */
+  | { key: string; type: 'lines'; label: string; placeholder?: string; optional?: boolean; suggest?: boolean }
   /** Pick any number. `optional`: none picked means "all". */
   | { key: string; type: 'choices'; label: string; options: Option[]; optional?: boolean }
   /** Pick one. */
