@@ -46,8 +46,9 @@ impl RunRequest {
 pub enum RunResult {
     /// It ran, or was skipped, failed or stopped. The run is in the activity log.
     Recorded { run: RunRow },
-    /// It would delete or move files and the user hasn't seen its preview yet. Nothing
-    /// changed. A run the user didn't start records that it waited, in `run`.
+    /// It would remove much more than usual (the big-change check), so it waits for the
+    /// user to look first. Nothing changed. A run the user didn't start records that it
+    /// waited, in `run`.
     NeedsPreview { plan: TaskPlan, run: Option<RunRow> },
     /// It would end the user's work, so it needs a yes first. Nothing changed.
     NeedsConfirm { plan: TaskPlan },
@@ -139,12 +140,10 @@ impl Runner<'_> {
         if plan.needs_confirm() && !request.confirmed {
             return Ok(Prepared::Confirm(plan));
         }
+        // No preview is needed before a run: the safety checks in each module's plan, the
+        // Recycle Bin for the user's own files and the activity log keep runs safe. The
+        // one exception is the big-change check: much more than usual waits for a look.
         if plan.needs_preview() && request.approved.is_none() {
-            if task.preview_approved_at.is_none() {
-                return Ok(Prepared::Preview(plan));
-            }
-            // The big-change check: much more than usual waits for a look, even when
-            // the task was approved before.
             let last_time = lock(self.store).last_changed_bytes(task.id)?;
             if let Some(warning) = big_change(plan.total_bytes(), last_time) {
                 let mut plan = plan;
@@ -422,59 +421,71 @@ mod tests {
     }
 
     #[test]
-    fn first_run_shows_the_preview_then_deletes_exactly_what_was_approved() {
+    fn the_first_run_acts_straight_away() {
+        let (store, registry, dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let files = make_files(dir.path(), &[("a.tmp", 10), ("b.tmp", 20)]);
+        let recipe = delete_files_recipe(&dir.path().display().to_string());
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+
+        let run = recorded(
+            runner(&store, &registry, &machine)
+                .run(RunRequest::new(task.id, StartedBy::Shortcut), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(run.outcome, Some(Outcome::Done));
+        assert_eq!(run.freed_bytes, 30);
+        assert!(files.iter().all(|file| !file.exists()));
+    }
+
+    #[test]
+    fn a_checked_plan_deletes_exactly_what_was_approved() {
         let (store, registry, dir) = setup();
         let machine = FakeMachine::plugged_in();
         let files = make_files(dir.path(), &[("a.tmp", 10), ("b.tmp", 20), ("keep.tmp", 40)]);
         let recipe = delete_files_recipe(&dir.path().display().to_string());
         let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
-        let runner = runner(&store, &registry, &machine);
-
-        let result = runner
-            .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
-            .unwrap();
-        let RunResult::NeedsPreview { mut plan, run: None } = result else {
-            panic!("expected a preview")
-        };
+        let never_touch = crate::never_touch_rules(&lock(&store)).unwrap();
+        let mut plan = plan_recipe(
+            &registry,
+            Some(task.id),
+            &recipe,
+            |_| true,
+            &StopFlag::new(),
+            &never_touch,
+            now(),
+        )
+        .unwrap();
         assert_eq!(plan.item_count(), 3);
-        assert!(files.iter().all(|file| file.exists()), "the preview changes nothing");
-        assert_eq!(
-            lock(&store).runs(10, None).unwrap(),
-            [],
-            "a preview the user asked for isn't logged"
-        );
+        assert!(files.iter().all(|file| file.exists()), "checking changes nothing");
 
-        // A file that arrives after the preview isn't in the approved plan.
+        // A file that arrives after the check isn't in the approved plan.
         let late = make_files(dir.path(), &[("late.tmp", 5)]);
         plan.keep(&[crate::Kept::path(&files[2])]);
         let request = RunRequest {
             approved: Some(plan),
             ..RunRequest::new(task.id, StartedBy::Button)
         };
-        let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
+        let run = recorded(
+            runner(&store, &registry, &machine)
+                .run(request, &StopFlag::new())
+                .unwrap(),
+        );
 
         assert_eq!(run.outcome, Some(Outcome::Done));
         assert_eq!(run.freed_bytes, 30);
         assert_eq!(run.summary.as_deref(), Some("Deleted 2 items, 1 skipped"));
         assert!(!files[0].exists() && !files[1].exists());
-        assert!(files[2].exists(), "unticked in the preview");
-        assert!(late[0].exists(), "not in the preview");
+        assert!(files[2].exists(), "unticked in the check");
+        assert!(late[0].exists(), "not in the check");
 
         let log = lock(&store).activity(run.id).unwrap();
         let kinds: Vec<_> = log.iter().map(|line| line.entry.kind.as_str()).collect();
         assert_eq!(kinds, ["skipped", "deleted", "deleted"]);
-        assert!(
-            lock(&store)
-                .task(task.id)
-                .unwrap()
-                .unwrap()
-                .preview_approved_at
-                .is_some()
-        );
     }
 
     #[test]
-    fn once_approved_a_scheduled_run_acts_without_asking() {
+    fn a_scheduled_run_acts_without_asking() {
         let (store, registry, dir) = setup();
         let machine = FakeMachine::plugged_in();
         let files = make_files(dir.path(), &[("a.tmp", 10)]);
@@ -486,7 +497,6 @@ mod tests {
             now(),
         )
         .unwrap();
-        lock(&store).approve_preview(task.id, now()).unwrap();
 
         let run = recorded(
             runner(&store, &registry, &machine)
@@ -496,30 +506,6 @@ mod tests {
         assert_eq!(run.outcome, Some(Outcome::Done));
         assert_eq!(run.started_by, "schedule");
         assert!(!files[0].exists());
-    }
-
-    #[test]
-    fn a_scheduled_run_that_needs_a_preview_waits_and_says_so() {
-        let (store, registry, dir) = setup();
-        let machine = FakeMachine::plugged_in();
-        let files = make_files(dir.path(), &[("a.tmp", 10)]);
-        let task = save_task(
-            &lock(&store),
-            &registry,
-            None,
-            &delete_files_recipe(&dir.path().display().to_string()),
-            now(),
-        )
-        .unwrap();
-
-        let result = runner(&store, &registry, &machine)
-            .run(RunRequest::new(task.id, StartedBy::Schedule), &StopFlag::new())
-            .unwrap();
-        let RunResult::NeedsPreview { run: Some(run), .. } = result else {
-            panic!("expected a logged wait")
-        };
-        assert_eq!(run.outcome, Some(Outcome::Skipped));
-        assert!(files[0].exists());
     }
 
     #[test]
@@ -544,10 +530,12 @@ mod tests {
         assert_eq!(run.outcome, Some(Outcome::Skipped));
         assert!(run.summary.unwrap().contains("on battery"));
 
-        let pressed = runner
-            .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
-            .unwrap();
-        assert!(matches!(pressed, RunResult::NeedsPreview { .. }));
+        let pressed = recorded(
+            runner
+                .run(RunRequest::new(task.id, StartedBy::Button), &StopFlag::new())
+                .unwrap(),
+        );
+        assert_eq!(pressed.outcome, Some(Outcome::Done));
     }
 
     #[test]
@@ -563,7 +551,6 @@ mod tests {
             now(),
         )
         .unwrap();
-        lock(&store).approve_preview(task.id, now()).unwrap();
 
         // The fake module stops itself after the first file, as if Stop was pressed then.
         let stop = StopFlag::new();
@@ -630,14 +617,13 @@ mod tests {
     }
 
     #[test]
-    fn a_much_bigger_run_than_usual_waits_even_when_approved() {
+    fn a_much_bigger_run_than_usual_waits_for_a_look() {
         const GB: u64 = 1024 * 1024 * 1024;
         let (store, registry, dir) = setup();
         let machine = FakeMachine::plugged_in();
         let mut recipe = delete_files_recipe(&dir.path().display().to_string());
         recipe.steps[0].params.insert("scale".into(), GB.into());
         let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
-        lock(&store).approve_preview(task.id, now()).unwrap();
         let runner = runner(&store, &registry, &machine);
 
         // Usual: 1 "GB".
@@ -693,7 +679,6 @@ mod tests {
             now(),
         )
         .unwrap();
-        lock(&store).approve_preview(task.id, now()).unwrap();
         crate::add_never_touch(&lock(&store), &files[1]).unwrap();
 
         let run = recorded(

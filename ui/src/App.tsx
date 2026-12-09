@@ -3,15 +3,16 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { SideNav } from '@/components/SideNav';
 import { TitleBar } from '@/components/TitleBar';
-import { api, onOpenScreen } from '@/lib/api';
+import { api } from '@/lib/api';
 import { ModulesProvider, useModules } from '@/lib/modules';
 import { NavContext, type Route } from '@/lib/nav';
-import { UI_MODULES, type ModulePage } from '@/modules';
+import { UI_MODULES, isBuilt, type ModulePage } from '@/modules';
 import { Activity } from '@/pages/Activity';
+import { Check } from '@/pages/Check';
 import { Home } from '@/pages/Home';
-import { Preview } from '@/pages/Preview';
 import { Settings } from '@/pages/Settings';
-import { TaskEditor } from '@/pages/TaskEditor';
+import { Setup } from '@/pages/Setup';
+import { TaskDetails } from '@/pages/TaskDetails';
 import { Tasks } from '@/pages/Tasks';
 
 /** Screens that belong to the core and are always there. */
@@ -23,27 +24,28 @@ const CORE_FIRST: ModulePage[] = [
 const CORE_LAST: ModulePage[] = [{ id: 'settings', label: 'Settings', icon: SlidersHorizontal, Component: Settings }];
 
 function Shell() {
-  const { isOn } = useModules();
+  const { isOn, modules } = useModules();
   const [route, setRoute] = useState<Route>({ page: 'home' });
+  const [setupDone, setSetupDone] = useState<boolean | null>(null);
   const nav = useMemo(() => ({ route, go: setRoute }), [route]);
 
-  // A keyboard shortcut can open the window on a screen, such as a task's preview.
   useEffect(() => {
-    const open = () => void api.takeScreen().then((screen) => screen && setRoute(screen), () => {});
-    open();
-    return onOpenScreen(open);
+    api.setupDone().then(setSetupDone, () => setSetupDone(true));
   }, []);
 
-  const pages = [...CORE_FIRST, ...UI_MODULES.filter((m) => isOn(m.id)).flatMap((m) => m.pages), ...CORE_LAST];
+  // Screens of modules that are on and built.
+  const built = (id: string) => isBuilt(modules.find((m) => m.id === id)?.phase);
+  const modulePages = UI_MODULES.filter((m) => isOn(m.id) && built(m.id)).flatMap((m) => m.pages);
+  const pages = [...CORE_FIRST, ...modulePages, ...CORE_LAST];
 
   let screen;
   let current: string;
-  if (route.page === 'task-edit' && 'taskId' in route) {
+  if (route.page === 'task' && 'taskId' in route) {
     current = 'tasks';
-    screen = <TaskEditor key={route.taskId ?? 'new'} taskId={route.taskId} />;
-  } else if (route.page === 'preview' && 'taskId' in route && route.taskId !== null) {
+    screen = <TaskDetails key={route.taskId ?? 'new'} taskId={route.taskId} />;
+  } else if (route.page === 'check' && 'taskId' in route && route.taskId !== null) {
     current = 'tasks';
-    screen = <Preview key={route.taskId} taskId={route.taskId} />;
+    screen = <Check key={route.taskId} taskId={route.taskId} />;
   } else {
     // If the module behind the open screen was just turned off, fall back to Home.
     const page = pages.find((p) => p.id === route.page) ?? pages[0];
@@ -55,10 +57,23 @@ function Shell() {
     <NavContext.Provider value={nav}>
       <div className="flex h-full flex-col">
         <TitleBar />
-        <div className="flex min-h-0 flex-1">
-          <SideNav items={pages} current={current} onSelect={(page) => setRoute({ page })} />
-          <main className="min-w-0 flex-1 overflow-y-auto p-6">{screen}</main>
-        </div>
+        {setupDone === false ? (
+          <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <Setup onDone={() => setSetupDone(true)} />
+          </main>
+        ) : (
+          <div className="flex min-h-0 flex-1">
+            <SideNav
+              items={[...CORE_FIRST, ...modulePages]}
+              footer={CORE_LAST}
+              current={current}
+              onSelect={(page) => setRoute({ page })}
+            />
+            <main className="min-w-0 flex-1 overflow-y-auto overscroll-contain rounded-tl-[var(--radius-card)] border-t border-l border-line bg-page">
+              {setupDone && screen}
+            </main>
+          </div>
+        )}
       </div>
     </NavContext.Provider>
   );

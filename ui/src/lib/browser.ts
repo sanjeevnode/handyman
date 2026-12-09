@@ -4,7 +4,7 @@
  * be looked at and worked on without building the app. Nothing here runs in Handyman.
  */
 import type { ModuleState } from '@/lib/modules';
-import type { ActivityRow, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
+import type { ActivityRow, Recipe, RunResult, RunRow, TaskPlan, TaskView, Trigger } from '@/lib/types';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -66,62 +66,45 @@ export const MODULES: ModuleState[] = [
   {
     id: 'shortcuts',
     name: 'Keyboard shortcuts',
-    summary: 'Run any task with keys you pick, anywhere, even with the window closed. Ready-made shortcuts and the Win+Ctrl+Alt+H quick menu come in phase 5.',
+    summary: 'Run any task with keys you pick, from anywhere, even with the window closed.',
     phase: 2,
     on: true,
     actions: [],
   },
-  { id: 'ssh', name: 'SSH', summary: 'SSH keys and the agent.', phase: 6, on: true, actions: [] },
+  { id: 'ssh', name: 'SSH', summary: 'Sets up your GitHub SSH key, and adds servers from a .pem file so you can connect by a short name.', phase: 6, on: true, actions: [] },
   {
     id: 'custom',
     name: 'Custom tasks',
-    summary: 'Build your own task from When, If and Do, including running a command or program.',
+    summary: 'Run a command or program as a step in any task.',
     phase: 7,
     on: true,
     actions: [{ kind: 'runCommand', name: 'Run a command', release: 'v1', guard: 'none', needsAdmin: false }],
   },
 ];
 
+const weekly = (day: 'sun' | 'sat'): Trigger => ({ type: 'schedule', repeat: 'weekly', days: [day], time: '20:00', catchUp: true });
+
+/** The ready-made tasks, as Handyman makes them, and one task of the user's own. */
 const recipes: Recipe[] = [
+  { format: 1, name: 'Clear Temp folder', enabled: true, when: [{ type: 'startup' }], if: [], do: [{ type: 'clearTemp', olderThanDays: 2 }], builtin: 'clear-temp' },
+  { format: 1, name: 'Empty Recycle Bin', enabled: true, when: [weekly('sun')], if: [], do: [{ type: 'emptyRecycleBin', olderThanDays: 30 }], builtin: 'empty-recycle-bin' },
+  { format: 1, name: 'Clear old screenshots', enabled: true, when: [weekly('sun')], if: [], do: [{ type: 'clearOldScreenshots', olderThanDays: 30 }], builtin: 'clear-old-screenshots' },
   {
     format: 1,
-    name: 'Clear Temp folder',
-    enabled: true,
-    when: [{ type: 'startup' }],
-    if: [],
-    do: [{ type: 'clearTemp', olderThanDays: 2 }],
-  },
-  {
-    format: 1,
-    name: 'Clean project build folders',
-    enabled: true,
-    when: [{ type: 'schedule', repeat: 'weekly', days: ['sun'], time: '21:00', catchUp: true }],
-    if: [{ type: 'pluggedIn' }, { type: 'projectNotChangedFor', days: 14 }],
-    do: [{ type: 'cleanProjectFolders', roots: ['D:\\Projects', 'D:\\Work'], projectTypes: ['node', 'flutter', 'rust'] }],
-  },
-  {
-    format: 1,
-    name: 'Clear old screenshots',
-    enabled: true,
-    when: [{ type: 'schedule', repeat: 'weekly', days: ['sat'], time: '10:00', catchUp: true }],
-    if: [],
-    do: [{ type: 'clearOldScreenshots', olderThanDays: 30 }],
-  },
-  {
-    format: 1,
-    name: 'Empty Recycle Bin',
-    enabled: true,
-    when: [{ type: 'shortcut', keys: 'Ctrl+Alt+E' }],
-    if: [],
-    do: [{ type: 'emptyRecycleBin' }],
-  },
-  {
-    format: 1,
-    name: 'Shut down at night',
+    name: 'Clear old Downloads',
     enabled: false,
-    when: [{ type: 'schedule', repeat: 'weekly', days: ['mon', 'tue', 'wed', 'thu', 'fri'], time: '23:30', catchUp: false }],
+    when: [weekly('sun')],
     if: [],
-    do: [{ type: 'shutDown', cleanUpFirst: true, closeEverythingFirst: true }],
+    do: [{ type: 'clearOldDownloads', olderThanDays: 30, types: ['installers', 'archives'] }],
+    builtin: 'clear-old-downloads',
+  },
+  {
+    format: 1,
+    name: 'Quick clean-up',
+    enabled: true,
+    when: [{ type: 'shortcut', keys: 'Win+Ctrl+Alt+C' }],
+    if: [],
+    do: [{ type: 'clearTemp', olderThanDays: 1 }, { type: 'emptyRecycleBin' }],
   },
 ];
 
@@ -132,13 +115,20 @@ const tasks: TaskView[] = recipes.map((recipe) => ({
   enabled: recipe.enabled,
   recipe,
   problem: null,
-  previewApproved: recipe.name === 'Clear Temp folder',
+  waiting: null,
   lastRun: null,
-  nextRun: null,
+  nextRun: recipe.when[0]?.type === 'schedule' && recipe.enabled ? nextSunday() : null,
   busy: false,
-  createdAt: hoursAgo(400),
-  updatedAt: hoursAgo(400),
+  createdAt: hoursAgo(1400),
+  updatedAt: hoursAgo(1400),
 }));
+
+function nextSunday() {
+  const date = new Date();
+  date.setDate(date.getDate() + ((7 - date.getDay()) % 7 || 7));
+  date.setHours(20, 0, 0, 0);
+  return date.toISOString().replace(/\.\d+Z$/, 'Z');
+}
 
 let nextRun = 1;
 const runs: RunRow[] = [];
@@ -156,20 +146,50 @@ function record(
   return row;
 }
 
+// Eight weeks of history, oldest first: Temp at most starts, the weekly tasks on Sundays.
+const TEMP_FREED = [0.42, 0.31, 0.55, 0.28, 0.61, 0.37, 0.49, 0.64];
+const BIN_FREED = [1.9, 0.6, 2.4, 0.9, 1.1, 3.2, 0.8, 1.6];
+for (let week = 7; week >= 0; week -= 1) {
+  const sunday = week * 168 + 30;
+  const i = 7 - week;
+  record(tasks[0], {
+    startedBy: 'startup',
+    startedAt: hoursAgo(sunday + 20),
+    finishedAt: hoursAgo(sunday + 20),
+    outcome: 'done',
+    freedBytes: TEMP_FREED[i] * GB,
+    summary: `Deleted ${310 + i * 47} items, ${i % 3} skipped`.replace(', 0 skipped', ''),
+  });
+  record(tasks[1], {
+    startedBy: 'schedule',
+    startedAt: hoursAgo(sunday),
+    finishedAt: hoursAgo(sunday),
+    outcome: 'done',
+    freedBytes: BIN_FREED[i] * GB,
+    summary: `Emptied ${12 + i * 3} items from the Recycle Bin`,
+  });
+  record(tasks[2], {
+    startedBy: 'schedule',
+    startedAt: hoursAgo(sunday - 0.1),
+    finishedAt: hoursAgo(sunday - 0.1),
+    outcome: 'done',
+    freedBytes: 0,
+    changedBytes: (40 + i * 6) * MB,
+    summary: `Sent ${9 + i} screenshots to the Recycle Bin`,
+  });
+}
 record(
-  tasks[1],
-  { startedBy: 'schedule', startedAt: hoursAgo(60), finishedAt: hoursAgo(60), outcome: 'done', freedBytes: 4.1 * GB, summary: 'Deleted 9 items, 2 skipped' },
+  tasks[0],
+  { startedBy: 'startup', startedAt: hoursAgo(5), finishedAt: hoursAgo(5), outcome: 'done', freedBytes: 640 * MB, summary: 'Deleted 1,204 items, 3 skipped' },
   [
-    { at: hoursAgo(60), kind: 'skipped', path: 'D:\\Projects\\shop-app\\node_modules', detail: 'In use by Visual Studio Code', bytes: null },
-    { at: hoursAgo(60), kind: 'deleted', path: 'D:\\Work\\billing-api\\target', detail: null, bytes: 1.18 * GB },
-    { at: hoursAgo(60), kind: 'deleted', path: 'D:\\Projects\\habit-flutter\\build', detail: null, bytes: 0.94 * GB },
+    { at: hoursAgo(5), kind: 'deleted', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\setup-4471', detail: null, bytes: 412 * MB },
+    { at: hoursAgo(5), kind: 'deleted', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\npm-cache-tmp', detail: null, bytes: 96 * MB },
+    { at: hoursAgo(5), kind: 'skipped', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\chrome_drag', detail: 'In use by Google Chrome', bytes: null },
   ],
 );
-record(tasks[0], { startedBy: 'startup', startedAt: hoursAgo(5), finishedAt: hoursAgo(5), outcome: 'done', freedBytes: 640 * MB, summary: 'Deleted 1,204 items, 3 skipped' }, [
-  { at: hoursAgo(5), kind: 'deleted', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\setup-4471', detail: null, bytes: 412 * MB },
-  { at: hoursAgo(5), kind: 'skipped', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\chrome_drag', detail: 'In use by Google Chrome', bytes: null },
-]);
-record(tasks[1], { startedBy: 'schedule', startedAt: hoursAgo(2), finishedAt: hoursAgo(2), outcome: 'skipped', freedBytes: 0, summary: "The PC was on battery. This task only runs when it's plugged in." });
+
+/** Whether the first-run setup is done. Open the screens with ?setup to see it. */
+let setupDone = typeof location === 'undefined' || !location.search.includes('setup');
 
 const listeners = new Set<() => void>();
 export function subscribe(callback: () => void) {
@@ -299,7 +319,7 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
           enabled: recipe.enabled,
           recipe,
           problem: null,
-          previewApproved: false,
+          waiting: null,
           lastRun: null,
           nextRun: null,
           busy: false,
@@ -323,36 +343,42 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         return previews.get(id) ?? null;
       case 'task_run': {
         const task = find(id);
-        const plan = previews.get(id) ?? samplePlan(task);
         const approve = args.approve as { keep: { path: string; modified: string | null }[] } | null;
+        const plan = (approve && previews.get(id)) || samplePlan(task);
         if (plan.steps.some((s) => s.guard === 'confirm') && !args.confirmed) {
           return { result: 'needsConfirm', plan } satisfies RunResult;
         }
-        if (!approve && !task.previewApproved && plan.steps.some((s) => s.guard === 'preview')) {
-          previews.set(id, plan);
-          return { result: 'needsPreview', plan, run: null } satisfies RunResult;
-        }
-        const items = plan.steps.flatMap((s) => s.items).filter((item) => !approve?.keep.some((kept) => kept.path === item.path && (kept.modified ?? null) === (item.modified ?? null)));
+        const items = plan.steps
+          .flatMap((s) => s.items)
+          .filter((item) => !approve?.keep.some((kept) => kept.path === item.path && (kept.modified ?? null) === (item.modified ?? null)));
         const changedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
         const recycled = items.some((item) => item.change === 'toRecycleBin');
-        task.previewApproved = true;
         previews.delete(id);
-        const now = new Date().toISOString();
-        const run = record(
-          task,
-          {
-            startedBy: 'button',
-            startedAt: now,
-            finishedAt: now,
-            outcome: 'done',
-            freedBytes: recycled ? 0 : changedBytes,
-            changedBytes,
-            summary: recycled ? `Sent ${items.length} items to the Recycle Bin` : `Deleted ${items.length} items`,
-          },
-          items.map((item) => ({ at: now, kind: recycled ? 'recycled' : 'deleted', path: item.path, detail: null, bytes: item.bytes })),
-        );
+        task.waiting = null;
+        // Runs take a moment, in the background, as they do in the app.
+        task.busy = true;
         setTimeout(changed);
-        return { result: 'recorded', run } satisfies RunResult;
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            task.busy = false;
+            const now = new Date().toISOString();
+            const run = record(
+              task,
+              {
+                startedBy: 'button',
+                startedAt: now,
+                finishedAt: now,
+                outcome: 'done',
+                freedBytes: recycled ? 0 : changedBytes,
+                changedBytes,
+                summary: recycled ? `Sent ${items.length} items to the Recycle Bin` : `Deleted ${items.length} items`,
+              },
+              items.map((item) => ({ at: now, kind: recycled ? 'recycled' : 'deleted', path: item.path, detail: null, bytes: item.bytes })),
+            );
+            setTimeout(changed);
+            resolve({ result: 'recorded', run } satisfies RunResult);
+          }, 1400),
+        );
       }
       case 'task_stop':
         return false;
@@ -362,8 +388,18 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
       }
       case 'run_activity':
         return activity.filter((line) => line.runId === id);
-      case 'activity_totals':
-        return { freedThisMonth: runs.reduce((sum, r) => sum + r.freedBytes, 0) };
+      case 'activity_totals': {
+        const now = new Date();
+        const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+        const month = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+        const freedByWeek = Array.from({ length: 8 }, (_, i) => {
+          const from = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - (7 - i) * 7).getTime();
+          const to = from + 7 * 86_400_000;
+          return runs.filter((r) => +new Date(r.startedAt) >= from && +new Date(r.startedAt) < to).reduce((sum, r) => sum + r.freedBytes, 0);
+        });
+        const freedThisMonth = runs.filter((r) => +new Date(r.startedAt) >= month).reduce((sum, r) => sum + r.freedBytes, 0);
+        return { freedThisMonth, freedByWeek };
+      }
       case 'never_touch_list':
         return neverTouch;
       case 'never_touch_add': {
@@ -378,13 +414,19 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         if (at >= 0) neverTouch.splice(at, 1);
         return neverTouch;
       }
-      case 'take_screen':
+      case 'setup_state':
+        return setupDone;
+      case 'setup_finish':
+        for (const taskId of (args.turnOn as number[]) ?? []) find(taskId).enabled = true;
+        setupDone = true;
         return null;
+      case 'drive_space':
+        return { drive: 'C:', totalBytes: 476 * GB, freeBytes: 212.4 * GB };
       case 'shortcuts_pause':
         return null;
       default:
         throw `The browser stand-in doesn't know "${command}".`;
     }
   })();
-  return structuredClone(answer) as T;
+  return structuredClone(await answer) as T;
 }

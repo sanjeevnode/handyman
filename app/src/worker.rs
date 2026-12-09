@@ -169,7 +169,9 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
             }
             Err(_) => {}
         }
-        if !started_by.by_the_user() {
+        // Every run happens here in the background, whatever started it. Its result shows
+        // as a notification, unless the window is in front, where the user sees it anyway.
+        if !started_by.by_the_user() || !crate::window_in_front(&app) {
             notify(&app, &result);
         }
         if let Some(reply) = reply {
@@ -178,7 +180,7 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
     }
 }
 
-/// A short Windows notification for runs the user didn't start themselves.
+/// A short Windows notification with how a run went.
 fn notify(app: &AppHandle, result: &Reply) {
     let (title, body) = match result {
         Ok(RunResult::Recorded { run }) => {
@@ -197,16 +199,16 @@ fn notify(app: &AppHandle, result: &Reply) {
         Ok(RunResult::NeedsPreview { plan, .. }) => (
             format!("{} is waiting for you", plan.task_name),
             match &plan.warning {
-                Some(warning) => format!("{warning} Open Handyman to look at the list."),
+                Some(warning) => format!("{warning} Nothing was changed. Open Handyman to check it."),
                 None => format!(
-                    "It found {} to clean up. Open Handyman to look at the list first.",
+                    "It found {} to clean up. Nothing was changed. Open Handyman to check it.",
                     size(plan.total_bytes())
                 ),
             },
         ),
         Ok(RunResult::NeedsConfirm { plan }) => (
             format!("{} is waiting for you", plan.task_name),
-            "Open Handyman to say yes.".into(),
+            "Nothing was changed. Open Handyman to say yes.".into(),
         ),
         Err(message) => ("A task couldn't run".into(), message.clone()),
     };

@@ -2,9 +2,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 import * as browser from '@/lib/browser';
-import type { Route } from '@/lib/nav';
 import { inApp } from '@/lib/tauri';
 import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
+
+export type DriveSpace = { drive: string; totalBytes: number; freeBytes: number };
 
 /** Calls the background part, or the stand-in when the screens are opened in a plain browser. */
 function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -26,14 +27,19 @@ export const api = {
   stop: (id: number) => call<boolean>('task_stop', { id }),
   runs: (before?: number, limit?: number) => call<RunRow[]>('runs_list', { before: before ?? null, limit: limit ?? null }),
   activity: (runId: number) => call<ActivityRow[]>('run_activity', { id: runId }),
-  totals: () => call<{ freedThisMonth: number }>('activity_totals'),
+  /** Space freed this month, and in each of the last eight weeks (Monday to Sunday), oldest first. */
+  totals: () => call<{ freedThisMonth: number; freedByWeek: number[] }>('activity_totals'),
   /** The never-touch list: folders and files Handyman never deletes or moves. */
   shortcuts: {
     /** Pauses the keyboard shortcuts while new keys are recorded, or brings them back. */
     pause: (paused: boolean) => call<null>('shortcuts_pause', { paused }),
   },
-  /** A screen a keyboard shortcut asked the window to show, such as a task's preview. */
-  takeScreen: () => call<Route | null>('take_screen'),
+  /** Whether the first-run setup is done. */
+  setupDone: () => call<boolean>('setup_state'),
+  /** Finishes the first-run setup, turning on the tasks picked. */
+  finishSetup: (turnOn: number[]) => call<null>('setup_finish', { turnOn }),
+  /** The size and free space of the drive Windows is on. Null if it can't be read. */
+  driveSpace: () => call<DriveSpace | null>('drive_space'),
   neverTouch: {
     list: () => call<string[]>('never_touch_list'),
     add: (path: string) => call<string[]>('never_touch_add', { path }),
@@ -45,13 +51,6 @@ export const api = {
 export function onRunsChanged(callback: () => void): () => void {
   if (!inApp) return browser.subscribe(callback);
   const stop = listen('runs-changed', () => callback());
-  return () => void stop.then((unlisten) => unlisten());
-}
-
-/** Calls `callback` when a keyboard shortcut wants a screen shown. Returns a function that stops it. */
-export function onOpenScreen(callback: () => void): () => void {
-  if (!inApp) return () => {};
-  const stop = listen('open-screen', () => callback());
   return () => void stop.then((unlisten) => unlisten());
 }
 

@@ -269,6 +269,16 @@ impl Store {
         )?;
         Ok(from_db(total))
     }
+
+    /// Space freed by runs that started at or after `from` and before `to`.
+    pub fn freed_between(&self, from: Timestamp, to: Timestamp) -> Result<u64> {
+        let total: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(freed_bytes), 0) FROM runs WHERE started_at >= ?1 AND started_at < ?2",
+            params![stamp(from), stamp(to)],
+            |row| row.get(0),
+        )?;
+        Ok(from_db(total))
+    }
 }
 
 #[cfg(test)]
@@ -379,6 +389,18 @@ mod tests {
         }
         assert_eq!(store.freed_since(at("2026-12-05T00:00:00Z")).unwrap(), 230);
         assert_eq!(store.freed_since(at("2026-12-09T00:00:00Z")).unwrap(), 0);
+        assert_eq!(
+            store
+                .freed_between(at("2026-12-01T00:00:00Z"), at("2026-12-08T00:00:00Z"))
+                .unwrap(),
+            1200
+        );
+        assert_eq!(
+            store
+                .freed_between(at("2026-12-05T10:00:00Z"), at("2026-12-05T10:00:01Z"))
+                .unwrap(),
+            200
+        );
     }
 
     #[test]

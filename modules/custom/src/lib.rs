@@ -39,7 +39,7 @@ impl Module for Custom {
         ModuleInfo {
             id: "custom",
             name: "Custom tasks",
-            summary: "Build your own task from When, If and Do, including running a command or program.",
+            summary: "Run a command or program as a step in any task.",
             on_by_default: true,
             phase: 7,
         }

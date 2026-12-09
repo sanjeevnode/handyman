@@ -34,6 +34,8 @@ export type ActionUi = {
   fields: Field[];
   /** The action as the end of "…, then …", such as "clear the Temp folder". */
   phrase: (settings: Record<string, unknown>) => string;
+  /** What it takes, in a few words for a task's line in a list, such as "Files older than 2 days". */
+  detail?: (settings: Record<string, unknown>) => string;
 };
 
 /**

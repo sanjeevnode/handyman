@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 
 use handyman_engine::{
-    add_never_touch, lock, module_is_on, never_touch_list as saved_never_touch, remove_never_touch,
-    set_module_on as save_module_on,
+    add_never_touch, finish_setup, lock, module_is_on, never_touch_list as saved_never_touch, remove_never_touch,
+    set_module_on as save_module_on, set_task_enabled, setup_done,
 };
+use handyman_store::Timestamp;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -31,6 +32,46 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, S
         data_folder: data_folder.display().to_string(),
         schema_version: store.schema_version().map_err(|err| err.to_string())?,
         task_count: store.task_count().map_err(|err| err.to_string())?,
+    })
+}
+
+/// Whether the first-run setup is done. Until it is, the window opens on it.
+#[tauri::command]
+pub fn setup_state(state: State<'_, AppState>) -> Result<bool, String> {
+    setup_done(&lock(&state.store)).map_err(|err| err.to_string())
+}
+
+/// Finishes the first-run setup: turns on the ready-made tasks the user picked.
+#[tauri::command]
+pub fn setup_finish(app: AppHandle, state: State<'_, AppState>, turn_on: Vec<i64>) -> Result<(), String> {
+    {
+        let store = lock(&state.store);
+        for id in turn_on {
+            set_task_enabled(&store, id, true, Timestamp::now()).map_err(|err| err.to_string())?;
+        }
+        finish_setup(&store).map_err(|err| err.to_string())?;
+    }
+    crate::shortcuts::sync(&app);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveSpace {
+    drive: String,
+    total_bytes: u64,
+    free_bytes: u64,
+}
+
+/// The size and free space of the drive Windows is on, for Home. `None` if it can't be read.
+#[tauri::command]
+pub fn drive_space() -> Option<DriveSpace> {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let space = handyman_win::disk_space(&drive)?;
+    Some(DriveSpace {
+        drive,
+        total_bytes: space.total,
+        free_bytes: space.free,
     })
 }
 

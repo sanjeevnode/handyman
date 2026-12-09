@@ -1,0 +1,102 @@
+import { enable } from '@tauri-apps/plugin-autostart';
+import { Power } from 'lucide-react';
+import { useEffect, useState } from 'react';
+
+import { Group, Page, PageHeader, Row } from '@/components/Layout';
+import { RunsLine } from '@/components/RunsLine';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { api, errorText } from '@/lib/api';
+import { doesText } from '@/lib/describe';
+import { useModules } from '@/lib/modules';
+import { iconFor, ownerOf } from '@/lib/owners';
+import { inApp } from '@/lib/tauri';
+import type { TaskView } from '@/lib/types';
+
+/** Ready-made tasks that are safe for everyone, so the setup suggests them. */
+const SUGGESTED = ['clear-temp', 'empty-recycle-bin'];
+
+/**
+ * The first-run setup: pick which ready-made tasks Handyman does, and whether it starts
+ * with Windows. Shown once, before anything runs.
+ */
+export function Setup({ onDone }: { onDone: () => void }) {
+  const { modules } = useModules();
+  const [tasks, setTasks] = useState<TaskView[] | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [startWithWindows, setStartWithWindows] = useState(true);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api.tasks().then(
+      (list) => {
+        const ready = list.filter((task) => task.recipe?.builtin);
+        setTasks(ready);
+        setPicked(new Set(ready.filter((task) => task.enabled || SUGGESTED.includes(task.recipe!.builtin!)).map((task) => task.id)));
+      },
+      (error) => setProblem(errorText(error)),
+    );
+  }, []);
+
+  async function finish() {
+    setSaving(true);
+    setProblem(null);
+    try {
+      await api.finishSetup([...picked]);
+      if (inApp && startWithWindows) await enable().catch(() => undefined);
+      onDone();
+    } catch (error) {
+      setProblem(errorText(error));
+      setSaving(false);
+    }
+  }
+
+  const pick = (id: number, on: boolean) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  return (
+    <Page className="max-w-[760px] pt-10">
+      <PageHeader
+        title="Set up Handyman"
+        description="Pick the chores Handyman does for you. They run in the background, even with this window closed, and each one ends with a short notification. You can change any of them later in Tasks."
+      />
+
+      <Group title="Ready-made tasks" description="Screenshots and Downloads go to the Recycle Bin, so you can get them back. Temp files are deleted for good.">
+        {tasks === null && !problem && <p className="m-0 px-4 py-5 text-muted">Loading…</p>}
+        {tasks?.map((task) => (
+          <Row
+            key={task.id}
+            icon={iconFor(ownerOf(task.recipe, modules)?.id)}
+            title={task.name}
+            description={task.recipe ? <RunsLine recipe={task.recipe} then={doesText(task.recipe)} /> : undefined}
+          >
+            <Switch label={task.name} checked={picked.has(task.id)} onCheckedChange={(on) => pick(task.id, on)} showState />
+          </Row>
+        ))}
+      </Group>
+
+      <Group title="Startup">
+        <Row icon={Power} title="Start Handyman when Windows starts" description="It starts quietly in the tray, so tasks that run at startup or on a schedule don't wait for you.">
+          <Switch label="Start Handyman when Windows starts" checked={startWithWindows} onCheckedChange={setStartWithWindows} showState />
+        </Row>
+      </Group>
+
+      {problem && <p className="m-0 text-danger-text">{problem}</p>}
+
+      <div className="flex items-center gap-4">
+        <Button variant="main" disabled={saving || tasks === null} onClick={() => void finish()}>
+          {saving ? 'Starting…' : 'Start using Handyman'}
+        </Button>
+        <span className="text-caption text-muted">
+          {picked.size === 0 ? 'Nothing is turned on yet.' : `${picked.size} ${picked.size === 1 ? 'task' : 'tasks'} will be on.`}
+        </span>
+      </div>
+    </Page>
+  );
+}

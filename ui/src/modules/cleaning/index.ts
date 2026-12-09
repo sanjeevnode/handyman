@@ -3,6 +3,21 @@ import type { UiModule } from '../types';
 const days = (settings: Record<string, unknown>, fallback: number) =>
   typeof settings.olderThanDays === 'number' ? settings.olderThanDays : fallback;
 
+const KINDS: Record<string, string> = {
+  installers: 'installers',
+  archives: 'archives',
+  diskImages: 'disk images',
+  torrents: 'torrents',
+};
+
+/** "Installers and archives" */
+function downloadKinds(settings: Record<string, unknown>) {
+  const picked = Array.isArray(settings.types) ? (settings.types as string[]).map((t) => KINDS[t] ?? t) : [];
+  if (picked.length === 0) return 'Files';
+  const text = picked.length === 1 ? picked[0] : `${picked.slice(0, -1).join(', ')} and ${picked[picked.length - 1]}`;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
 /** Cleaning. Its actions appear in Tasks; it adds no screen of its own. */
 export const cleaning: UiModule = {
   id: 'cleaning',
@@ -12,10 +27,12 @@ export const cleaning: UiModule = {
     clearTemp: {
       fields: [{ key: 'olderThanDays', type: 'days', label: 'Only files older than', default: 2 }],
       phrase: (s) => `clear the Temp folder (files older than ${days(s, 2)} days)`,
+      detail: (s) => `Files older than ${days(s, 2)} days, deleted for good`,
     },
     clearWindowsTemp: {
       fields: [{ key: 'olderThanDays', type: 'days', label: 'Only files older than', default: 7 }],
       phrase: (s) => `clear the Windows Temp folder (files older than ${days(s, 7)} days)`,
+      detail: (s) => `Files older than ${days(s, 7)} days, deleted for good`,
     },
     emptyRecycleBin: {
       fields: [
@@ -25,6 +42,8 @@ export const cleaning: UiModule = {
         typeof s.olderThanDays === 'number'
           ? `empty the Recycle Bin of things deleted more than ${s.olderThanDays} days ago`
           : 'empty the Recycle Bin',
+      detail: (s) =>
+        typeof s.olderThanDays === 'number' ? `Things deleted more than ${s.olderThanDays} days ago` : 'Everything in it',
     },
     clearOldScreenshots: {
       fields: [
@@ -39,6 +58,7 @@ export const cleaning: UiModule = {
       ],
       phrase: (s) =>
         `send screenshots older than ${days(s, 30)} days to the Recycle Bin (renamed ones stay)`,
+      detail: (s) => `Screenshots older than ${days(s, 30)} days, to the Recycle Bin`,
     },
     clearOldDownloads: {
       fields: [
@@ -56,6 +76,7 @@ export const cleaning: UiModule = {
         },
       ],
       phrase: (s) => `send Downloads older than ${days(s, 30)} days to the Recycle Bin`,
+      detail: (s) => `${downloadKinds(s)} older than ${days(s, 30)} days, to the Recycle Bin`,
     },
   },
 };

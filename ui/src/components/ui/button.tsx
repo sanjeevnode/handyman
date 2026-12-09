@@ -4,23 +4,24 @@ import type { ButtonHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Buttons from the design system. Filled buttons have a darker bottom edge.
- * main: Teal, the one thing to do on a screen. normal: everyday actions.
- * danger: Brick, only for deleting or force-closing. quiet: Teal text, no fill.
+ * Buttons, as in Windows 11.
+ * main: Teal, the one thing to do on a screen. normal: everyday actions, a raised surface
+ * with a hairline. danger: Brick, only for deleting. quiet: no fill until hovered.
  */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap cut-md text-body transition-colors disabled:pointer-events-none disabled:bg-disabled disabled:text-disabled-ink disabled:shadow-none [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-control)] text-body transition-[background-color,color,border-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.98] disabled:pointer-events-none disabled:border-transparent disabled:bg-disabled disabled:text-disabled-ink [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        main: 'bg-action font-semibold text-white shadow-[inset_0_-2px_0_var(--color-action-edge)] hover:bg-action-hover',
-        normal: 'bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-raised-edge)] hover:brightness-110',
-        danger: 'bg-danger font-semibold text-white shadow-[inset_0_-2px_0_var(--color-danger-edge)] hover:brightness-110',
-        quiet: 'bg-transparent font-semibold text-action-text hover:bg-action-tint',
+        main: 'border border-action-edge bg-action font-medium text-white hover:bg-action-hover',
+        normal: 'border border-field bg-raised text-ink hover:bg-[#3c3c41]',
+        danger: 'border border-danger-edge bg-danger font-medium text-white hover:bg-[#c42a1e]',
+        quiet: 'border border-transparent bg-transparent text-soft hover:bg-hover hover:text-ink',
       },
       size: {
-        md: 'h-8 px-3.5',
-        sm: 'h-7 px-3 text-[13px]',
+        md: 'h-8 px-3',
+        sm: 'h-7 px-2.5 text-[13px]',
+        icon: 'size-8',
       },
     },
     defaultVariants: { variant: 'normal', size: 'md' },

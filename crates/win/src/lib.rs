@@ -118,6 +118,24 @@ pub fn free_bytes(drive: &str) -> Option<u64> {
     }
 }
 
+/// A drive's size and its free space for this user, in bytes. `None` if the drive isn't
+/// there, and on other systems.
+pub fn disk_space(drive: &str) -> Option<DiskSpace> {
+    #[cfg(windows)]
+    return imp::disk_space(&drive_root(drive));
+    #[cfg(not(windows))]
+    {
+        let _ = drive_root(drive);
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub free: u64,
+}
+
 /// "C", "C:" and "c:\\" all mean the root of drive C.
 fn drive_root(drive: &str) -> String {
     let letter = drive.trim().trim_end_matches(['\\', '/']).trim_end_matches(':');
@@ -190,6 +208,14 @@ mod imp {
         // `free` is a valid u64 to write to. The other outputs are not asked for.
         unsafe { GetDiskFreeSpaceExW(&HSTRING::from(root), Some(&mut free), None, None) }.ok()?;
         Some(free)
+    }
+
+    pub fn disk_space(root: &str) -> Option<super::DiskSpace> {
+        let (mut free, mut total) = (0u64, 0u64);
+        // SAFETY: the path is a valid, NUL-terminated wide string for the whole call, and
+        // `free` and `total` are valid u64s to write to. The third output isn't asked for.
+        unsafe { GetDiskFreeSpaceExW(&HSTRING::from(root), Some(&mut free), Some(&mut total), None) }.ok()?;
+        Some(super::DiskSpace { total, free })
     }
 
     pub fn known_folder(folder: KnownFolder) -> Option<PathBuf> {

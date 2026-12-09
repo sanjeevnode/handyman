@@ -1,9 +1,11 @@
-import { Keyboard } from 'lucide-react';
-import { useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { Keyboard, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import { Keys } from '@/components/Keys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
+import { cn } from '@/lib/utils';
 
 /** Keys that end a shortcut, by `KeyboardEvent.code`, written the way Handyman writes them. */
 const NAMED: Record<string, string> = {
@@ -46,34 +48,34 @@ function keyName(code: string): string | null {
 }
 
 function modifiers(event: KeyboardEvent) {
-  return [event.metaKey && 'Win', event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(
-    Boolean,
-  ) as string[];
+  return [event.metaKey && 'Win', event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(Boolean) as string[];
 }
 
 /**
- * A keyboard shortcut: type it, or press Record and then the keys. While recording, the
- * app's own shortcuts are paused, so pressing a task's current keys doesn't run it.
+ * A keyboard shortcut, shown as keycaps. Record listens for the keys; while it listens the
+ * app's own shortcuts are paused, so pressing a task's current keys doesn't run it. Keys
+ * Windows keeps for itself can be typed instead.
  */
 export function KeyRecorder({ keys, onChange }: { keys: string; onChange: (keys: string) => void }) {
   const [recording, setRecording] = useState(false);
+  const [typing, setTyping] = useState(false);
   const [held, setHeld] = useState('');
-  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!recording) return;
-    document.getElementById(id)?.focus();
+    box.current?.focus();
     void api.shortcuts.pause(true);
     return () => void api.shortcuts.pause(false);
-  }, [recording, id]);
+  }, [recording]);
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!recording) return;
     event.preventDefault();
     const mods = modifiers(event);
     const key = keyName(event.code);
     if (!key) {
-      setHeld(mods.length ? `${mods.join('+')}+…` : '');
+      setHeld(mods.join('+'));
       return;
     }
     if (mods.length === 0 && key === 'Escape') {
@@ -86,27 +88,60 @@ export function KeyRecorder({ keys, onChange }: { keys: string; onChange: (keys:
   }
 
   return (
-    <div className="flex flex-col gap-1.5 pl-7">
-      <div className="flex items-center gap-2">
-        <Input
-          aria-label="Keyboard shortcut"
-          className="w-[240px] font-mono text-code"
-          placeholder="Ctrl+Alt+1"
-          value={recording ? held || 'Press the keys…' : keys}
-          readOnly={recording}
-          onChange={(event) => onChange(event.target.value)}
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div
+          ref={box}
+          tabIndex={recording ? 0 : -1}
+          aria-label={recording ? 'Press the keys for the shortcut' : 'Keyboard shortcut'}
           onKeyDown={onKeyDown}
-          onKeyUp={(event) => recording && setHeld(modifiers(event).length ? `${modifiers(event).join('+')}+…` : '')}
+          onKeyUp={(event) => recording && setHeld(modifiers(event).join('+'))}
           onBlur={() => setRecording(false)}
-          id={id}
-        />
-        <Button size="sm" onClick={() => setRecording(!recording)}>
-          <Keyboard /> {recording ? 'Cancel' : 'Record'}
+          className={cn(
+            'flex h-9 min-w-[220px] items-center rounded-[var(--radius-control)] border px-2 outline-none',
+            recording ? 'border-action-text bg-page' : 'border-field bg-raised',
+          )}
+        >
+          {recording ? (
+            held ? (
+              <Keys keys={`${held}+…`} />
+            ) : (
+              <span className="text-muted">Press the keys…</span>
+            )
+          ) : keys ? (
+            <Keys keys={keys} />
+          ) : (
+            <span className="text-muted">None</span>
+          )}
+        </div>
+        <Button size="sm" onMouseDown={(event) => event.preventDefault()} onClick={() => setRecording(!recording)}>
+          <Keyboard /> {recording ? 'Cancel' : keys ? 'Change' : 'Record keys'}
         </Button>
+        {keys && !recording && (
+          <Button size="sm" variant="quiet" onClick={() => onChange('')}>
+            <X /> Remove
+          </Button>
+        )}
       </div>
+      {typing ? (
+        <Input
+          aria-label="Type the shortcut"
+          className="w-[220px] font-mono text-code"
+          placeholder="Win+Ctrl+Alt+1"
+          value={keys}
+          autoFocus
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={() => setTyping(false)}
+        />
+      ) : null}
       <span className="text-caption text-muted">
-        Use Ctrl, Alt or Win with a letter, a number or F1 to F12. It works anywhere, even with this window closed. If
-        Windows takes a Win shortcut before Handyman sees it, type it instead, such as Win+Ctrl+Alt+1.
+        Use Ctrl, Alt or Win with a letter, a number or F1 to F12.{' '}
+        {!typing && (
+          <button type="button" className="text-action-text hover:underline" onClick={() => setTyping(true)}>
+            Type it instead
+          </button>
+        )}
+        {!typing && ' if Windows takes the keys before Handyman sees them.'}
       </span>
     </div>
   );

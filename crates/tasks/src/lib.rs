@@ -30,6 +30,10 @@ pub struct Recipe {
     pub conditions: Vec<Condition>,
     #[serde(rename = "do")]
     pub steps: Vec<Step>,
+    /// Set on the ready-made tasks Handyman makes itself, such as "clear-temp". Their steps
+    /// are fixed: only their settings, schedule, shortcut and conditions change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -128,6 +132,30 @@ impl Step {
             params: serde_json::Map::new(),
         }
     }
+
+    /// A step with settings, given as a JSON object such as `{"olderThanDays": 30}`.
+    /// Anything but an object gives a step with no settings.
+    pub fn with_settings(kind: impl Into<String>, settings: serde_json::Value) -> Self {
+        Step {
+            kind: kind.into(),
+            params: match settings {
+                serde_json::Value::Object(map) => map,
+                _ => serde_json::Map::new(),
+            },
+        }
+    }
+}
+
+impl Schedule {
+    /// Once a week, on `day` at `time` ("20:00"), catching up if the PC was off.
+    pub fn weekly(day: Weekday, time: &str) -> Self {
+        Schedule {
+            repeat: Repeat::Weekly,
+            days: vec![day],
+            time: time.into(),
+            catch_up: true,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -154,6 +182,20 @@ pub enum RecipeError {
 }
 
 impl Recipe {
+    /// A ready-made task that a module offers, with one step. It starts off: the first-run
+    /// setup or the Tasks screen turns it on. `id` is unique across all modules.
+    pub fn ready_made(id: &str, name: &str, when: Trigger, step: Step) -> Self {
+        Recipe {
+            format: FORMAT,
+            name: name.into(),
+            enabled: false,
+            when: vec![when],
+            conditions: Vec::new(),
+            steps: vec![step],
+            builtin: Some(id.into()),
+        }
+    }
+
     /// The task's keyboard shortcut, if it has one that can be used.
     pub fn shortcut(&self) -> Option<Keys> {
         self.when.iter().find_map(|trigger| match trigger {

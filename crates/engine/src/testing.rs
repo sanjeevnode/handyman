@@ -71,6 +71,14 @@ impl Module for Files {
         const ACTIONS: &[ActionInfo] = &[ActionInfo::new("deleteFiles", "Delete files", Guard::Preview)];
         ACTIONS
     }
+    fn ready_made(&self) -> Vec<Recipe> {
+        vec![Recipe::ready_made(
+            "clear-junk",
+            "Clear junk",
+            Trigger::Startup,
+            Step::with_settings("deleteFiles", serde_json::json!({ "folder": "C:\\Junk" })),
+        )]
+    }
     fn check_step(&self, step: &Step) -> Result<(), String> {
         settings::<Folder>(step).map(|_| ())
     }
@@ -190,6 +198,7 @@ pub fn delete_files_recipe(folder: &str) -> Recipe {
         when: vec![Trigger::Button],
         conditions: vec![],
         steps: vec![step],
+        builtin: None,
     }
 }
 

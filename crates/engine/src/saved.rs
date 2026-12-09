@@ -180,6 +180,45 @@ pub fn shortcut_tasks(store: &Store, only_on: bool) -> Result<Vec<ShortcutTask>>
 }
 
 /// Turns a task on or off, keeping the recipe's own `enabled` in step.
+/// The ready-made tasks already made, by id, so each is made only once.
+const READY_MADE: &str = "tasks.readyMade";
+/// Set once the first-run setup is done.
+const SETUP_DONE: &str = "setup.done";
+
+/// Makes every module's ready-made tasks that haven't been made before, switched off.
+/// Each is made once: a ready-made task the user deleted doesn't come back. Returns the
+/// tasks it made.
+pub fn make_ready_made_tasks(store: &Store, registry: &Registry, now: Timestamp) -> Result<Vec<TaskRow>> {
+    let mut made: Vec<String> = store
+        .setting(READY_MADE)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    let mut new = Vec::new();
+    for recipe in registry.ready_made() {
+        let Some(id) = recipe.builtin.clone() else { continue };
+        if made.contains(&id) {
+            continue;
+        }
+        new.push(save_task(store, registry, None, &recipe, now)?);
+        made.push(id);
+    }
+    if !new.is_empty() {
+        let json = serde_json::to_string(&made).map_err(|error| EngineError::Plan(error.to_string()))?;
+        store.set_setting(READY_MADE, &json)?;
+    }
+    Ok(new)
+}
+
+/// Whether the first-run setup is done.
+pub fn setup_done(store: &Store) -> Result<bool> {
+    Ok(store.setting(SETUP_DONE)?.is_some())
+}
+
+/// Marks the first-run setup as done.
+pub fn finish_setup(store: &Store) -> Result<()> {
+    Ok(store.set_setting(SETUP_DONE, "1")?)
+}
+
 pub fn set_task_enabled(store: &Store, id: i64, enabled: bool, now: Timestamp) -> Result<TaskRow> {
     let task = store.task(id)?.ok_or(EngineError::NoTask(id))?;
     let mut recipe = Recipe::from_json(&task.recipe)?;
@@ -209,6 +248,34 @@ mod tests {
         let task = save_task(&store, &registry, Some(task.id), &recipe, now()).unwrap();
         assert_eq!(task.preview_approved_at, None, "new steps need a new preview");
         assert_eq!(task.name, "Delete files");
+    }
+
+    #[test]
+    fn ready_made_tasks_are_made_once_and_start_off() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let made = make_ready_made_tasks(&store, &registry, now()).unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].name, "Clear junk");
+        assert!(!made[0].enabled);
+        let recipe = Recipe::from_json(&made[0].recipe).unwrap();
+        assert_eq!(recipe.builtin.as_deref(), Some("clear-junk"));
+
+        assert!(make_ready_made_tasks(&store, &registry, now()).unwrap().is_empty());
+        store.delete_task(made[0].id).unwrap();
+        assert!(
+            make_ready_made_tasks(&store, &registry, now()).unwrap().is_empty(),
+            "a deleted ready-made task stays deleted"
+        );
+    }
+
+    #[test]
+    fn setup_is_done_once_finished() {
+        let (store, _registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        assert!(!setup_done(&store).unwrap());
+        finish_setup(&store).unwrap();
+        assert!(setup_done(&store).unwrap());
     }
 
     #[test]

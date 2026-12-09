@@ -31,7 +31,8 @@ pub struct TaskView {
     recipe: Option<Recipe>,
     /// Why it can't run as it is, such as a module that's turned off.
     problem: Option<String>,
-    preview_approved: bool,
+    /// Why a run is waiting for the user to check it, such as being much bigger than usual.
+    waiting: Option<String>,
     last_run: Option<RunRow>,
     /// The next scheduled time, for tasks with a schedule.
     next_run: Option<Timestamp>,
@@ -71,7 +72,11 @@ fn view(state: &AppState, store: &Store, task: TaskRow) -> Answer<TaskView> {
         enabled: task.enabled,
         recipe,
         problem,
-        preview_approved: task.preview_approved_at.is_some(),
+        waiting: state
+            .worker
+            .previews()
+            .get(&task.id)
+            .and_then(|plan| plan.warning.clone()),
         last_run: store.last_run(task.id).map_err(text)?,
         next_run: next_run.filter(|_| task.enabled),
         busy: state.worker.busy_with(task.id),
@@ -226,18 +231,35 @@ pub fn run_activity(state: State<'_, AppState>, id: i64) -> Answer<Vec<ActivityR
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
     freed_this_month: u64,
+    /// Space freed in each of the last eight weeks, Monday to Sunday in local time, oldest
+    /// first. The last is this week so far.
+    freed_by_week: Vec<u64>,
 }
 
-/// Totals for the top of the Activity screen.
+/// How many weeks Home's chart shows.
+const WEEKS: i64 = 8;
+
+/// Totals for Home and the top of the Activity screen.
 #[tauri::command]
 pub fn activity_totals(state: State<'_, AppState>) -> Answer<Totals> {
-    let now = Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC));
-    let month_start = now
-        .date()
-        .first_of_month()
-        .to_zoned_datetime(now.time_zone().clone())
+    let zone = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+    let now = Timestamp::now().to_zoned_datetime(zone.clone());
+    let today = now.date();
+    let month_start = today.first_of_month().to_zoned_datetime(zone.clone()).map_err(text)?;
+    let monday = today
+        .checked_sub(jiff::Span::new().days(i64::from(today.weekday().to_monday_zero_offset())))
         .map_err(text)?;
+    let store = lock(&state.store);
+    let mut freed_by_week = Vec::with_capacity(WEEKS as usize);
+    for back in (0..WEEKS).rev() {
+        let start = monday.checked_sub(jiff::Span::new().weeks(back)).map_err(text)?;
+        let end = start.checked_add(jiff::Span::new().weeks(1)).map_err(text)?;
+        let from = start.to_zoned_datetime(zone.clone()).map_err(text)?.timestamp();
+        let to = end.to_zoned_datetime(zone.clone()).map_err(text)?.timestamp();
+        freed_by_week.push(store.freed_between(from, to).map_err(text)?);
+    }
     Ok(Totals {
-        freed_this_month: lock(&state.store).freed_since(month_start.timestamp()).map_err(text)?,
+        freed_this_month: store.freed_since(month_start.timestamp()).map_err(text)?,
+        freed_by_week,
     })
 }

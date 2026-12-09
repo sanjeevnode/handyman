@@ -2,7 +2,7 @@ import type { HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
 
-/** A card: Light Grey at 4% over the page, a 10% border and 10px cut corners. */
+/** A card: one step up from the page, with a hairline edge and 8px corners. */
 export function Card({ className, ...props }: HTMLAttributes<HTMLElement>) {
-  return <section className={cn('border border-line-card bg-card cut-lg', className)} {...props} />;
+  return <section className={cn('rounded-[var(--radius-card)] border border-line-card bg-card', className)} {...props} />;
 }

@@ -36,7 +36,7 @@ impl Module for Shortcuts {
         ModuleInfo {
             id: "shortcuts",
             name: "Keyboard shortcuts",
-            summary: "Run any task with keys you pick, anywhere, even with the window closed. Ready-made shortcuts and the Win+Ctrl+Alt+H quick menu come in phase 5.",
+            summary: "Run any task with keys you pick, from anywhere, even with the window closed.",
             on_by_default: true,
             // Task shortcuts work from phase 2; the ready-made ones and the quick menu in phase 5.
             phase: 2,

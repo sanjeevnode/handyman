@@ -101,6 +101,12 @@ pub trait Module: Send + Sync {
     /// The actions this module owns. Empty for modules that only add screens or services.
     fn actions(&self) -> &'static [ActionInfo];
 
+    /// The ready-made tasks this module offers, made with [`Recipe::ready_made`]. Each is
+    /// made once, the first time Handyman starts with this module, and starts off.
+    fn ready_made(&self) -> Vec<Recipe> {
+        Vec::new()
+    }
+
     /// Checks one step's settings. Only called with a kind from [`Module::actions`].
     /// The message is shown to the user, so write it as a plain sentence.
     fn check_step(&self, step: &Step) -> Result<(), String>;
@@ -208,6 +214,11 @@ impl Registry {
     /// Every module, in the order given.
     pub fn modules(&self) -> impl Iterator<Item = &dyn Module> {
         self.modules.iter().map(|module| module.as_ref())
+    }
+
+    /// Every module's ready-made tasks, in module order.
+    pub fn ready_made(&self) -> Vec<Recipe> {
+        self.modules().flat_map(|module| module.ready_made()).collect()
     }
 
     /// The module with this id.

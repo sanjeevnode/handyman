@@ -3,44 +3,46 @@
 /*
  * Handyman design tokens. One fixed dark theme, no light mode.
  * Source of truth: Handyman/04-design-system.md in the project docs.
- * Only the user's five colours and shades of them: Near Black, Light Grey, Grey, Plum, Teal.
- * Amber and Brick are the warning and error colours.
+ * Graphite surfaces, Plum for the brand mark, Teal for actions. Amber and Brick are the
+ * warning and error colours.
  */
 @theme {
   --color-*: initial;
   --color-white: #ffffff;
   --color-transparent: transparent;
 
-  /* Surfaces */
-  --color-page: #1d1d1f;
-  --color-chrome: #151516; /* side menu, title bar, text boxes */
-  --color-card: #262628;
-  --color-raised: #373739; /* normal buttons, keycaps, icon tiles */
-  --color-raised-edge: #0b0b0c;
+  /* Surfaces: one graphite ramp. The title bar, side menu and page share one surface, as
+     in Windows 11; cards are one step up, controls one more. */
+  --color-chrome: #1a1a1c; /* title bar and side menu */
+  --color-page: #202023; /* the content layer */
+  --color-card: #2a2a2d;
+  --color-raised: #343438; /* buttons, text boxes, keycaps */
+  --color-hover: rgb(255 255 255 / 0.05);
+  --color-selected: rgb(255 255 255 / 0.07);
 
-  /* Text */
-  --color-ink: #f5f5f7; /* 15.5:1 */
-  --color-muted: #aaaaaa; /* 7.2:1 */
-  --color-soft: #c8c8cb;
+  /* Text: primary, secondary, muted */
+  --color-ink: #ededef; /* 14.6:1 on cards */
+  --color-soft: #b4b4ba; /* 8.4:1 */
+  --color-muted: #8d8d94; /* 5.0:1 */
 
-  /* Lines, from Light Grey */
-  --color-line: rgb(245 245 247 / 0.08); /* dividers */
-  --color-line-card: rgb(245 245 247 / 0.1); /* card borders */
-  --color-field: rgb(245 245 247 / 0.45); /* text box borders */
-  --color-off: rgb(245 245 247 / 0.55); /* ticks and switches when off */
+  /* Hairlines */
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-card: rgb(255 255 255 / 0.07);
+  --color-field: rgb(255 255 255 / 0.12); /* text box and button edges */
+  --color-off: rgb(255 255 255 / 0.55); /* ticks and switches when off */
 
-  /* Brand: Plum */
+  /* Brand: Plum. Only the logo and the selected item's marker. */
   --color-brand: #6e5a8a;
-  --color-brand-light: #8a76a6; /* only the second part of a bar */
+  --color-brand-light: #a48ec9;
 
-  /* Action: Teal */
+  /* Action: Teal. The main button, switches that are on, links. */
   --color-action: #0f766e;
   --color-action-hover: #12847b;
   --color-action-edge: #0b5a54;
   --color-action-text: #3dbdae; /* 7.3:1 */
   --color-action-tint: #1a3333;
 
-  /* Warning: Amber. Error: Brick. */
+  /* Warning: Amber. Error and deleting: Brick. */
   --color-warn: #e89b4a;
   --color-warn-tint: #392f25;
   --color-danger: #b42318;
@@ -48,9 +50,16 @@
   --color-danger-text: #f2806f;
   --color-danger-tint: #3b2b2a;
 
+  /* Charts: one series. Past periods in grey, the current one in Teal. Both are 3:1 or more
+     on a card, checked with the dataviz palette validator. */
+  --color-chart: #74747b;
+  --color-chart-hover: #8b8b92;
+  --color-chart-now: #3dbdae;
+  --color-chart-now-hover: #63d0c3;
+
   /* Disabled */
-  --color-disabled: #2a2a2c;
-  --color-disabled-ink: #6e6e72;
+  --color-disabled: #2a2a2d;
+  --color-disabled-ink: #6e6e74;
 
   /* Fonts: Windows 11's own, then Windows 10's */
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -73,39 +82,52 @@
   --text-number--font-weight: 600;
   --text-code: 13px;
   --text-code--line-height: 20px;
+
+  /* Corners: 4px for controls, 8px for cards and dialogs (Windows 11). */
+  --radius-control: 4px;
+  --radius-card: 8px;
+
+  /* One easing curve for every transition. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/*
- * Cut corners: the top-left and bottom-right corners are slanted.
- * corner-shape: bevel turns the radius into a straight cut. Where it isn't supported
- * the corners show slightly rounded instead, which is fine.
- */
-@utility cut-sm {
-  border-radius: 4px 0;
-}
-@utility cut-md {
+/* The logo mark keeps Handyman's cut corners: the top-left and bottom-right are slanted. */
+@utility logo-mark {
   border-radius: 6px 0;
+  corner-shape: bevel;
 }
-@utility cut-lg {
-  border-radius: 10px 0;
+
+/* A key in a keyboard shortcut. */
+@utility keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--color-field);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1;
 }
 
 @layer base {
-  *,
-  ::before,
-  ::after {
-    corner-shape: bevel;
-  }
-
-  /* Radio buttons and anything else that must stay round */
-  .round {
-    corner-shape: round;
-  }
-
   html,
   body,
   #root {
     height: 100%;
+  }
+
+  /* A desktop window, not a web page: the page itself never scrolls or stretches when a
+     touchpad pulls past the end. Only the content area scrolls. */
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
   }
 
   /* Dark scrollbars, and light icons in date and time boxes. */
@@ -115,7 +137,7 @@
 
   body {
     margin: 0;
-    background: var(--color-page);
+    background: var(--color-chrome);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: var(--text-body);
@@ -139,5 +161,23 @@
   :focus-visible {
     outline: 2px solid var(--color-ink);
     outline-offset: 2px;
+    border-radius: var(--radius-control);
+  }
+
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 0.18) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(255 255 255 / 0.3);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
   }
 }

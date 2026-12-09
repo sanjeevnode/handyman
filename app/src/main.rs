@@ -18,7 +18,9 @@ mod worker;
 
 use std::sync::Mutex;
 
-use handyman_engine::{RunRequest, startup_tasks};
+use std::path::Path;
+
+use handyman_engine::{RunRequest, make_ready_made_tasks, startup_tasks};
 use handyman_module::Registry;
 use handyman_store::{Store, Timestamp};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
@@ -30,6 +32,12 @@ const MAIN_WINDOW: &str = "main";
 
 /// Passed by the "start with Windows" entry, so Handyman starts quietly in the tray.
 const STARTED_BY_WINDOWS: &str = "--autostart";
+
+/// The app's id before version 0.3, which named its data folder.
+const OLD_IDENTIFIER: &str = "io.github.sanjeevnode.handyman";
+
+/// The database's file and the two SQLite keeps beside it while it is open.
+const DATABASE_FILES: [&str; 3] = ["handyman.db", "handyman.db-wal", "handyman.db-shm"];
 
 /// What the commands share. The database is small and used briefly, so one lock is enough.
 pub struct AppState {
@@ -58,9 +66,15 @@ fn main() {
         .setup(|app| {
             let data_folder = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_folder)?;
+            if let Ok(roaming) = app.path().data_dir() {
+                bring_old_data(&roaming.join(OLD_IDENTIFIER), &data_folder);
+            }
             let store = Store::open(&data_folder.join("handyman.db"))?;
             // Runs cut short when Handyman last closed or crashed.
             store.close_unfinished_runs(Timestamp::now())?;
+            let modules = handyman_modules::registry();
+            // Ready-made tasks from modules this copy hasn't met before. They start off.
+            make_ready_made_tasks(&store, &modules, Timestamp::now())?;
             let started_by_windows = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
             let at_startup = if started_by_windows {
                 startup_tasks(&store)?
@@ -70,7 +84,7 @@ fn main() {
 
             app.manage(AppState {
                 store: Mutex::new(store),
-                modules: handyman_modules::registry(),
+                modules,
                 worker: Worker::start(app.handle().clone()),
                 shortcuts: shortcuts::Shortcuts::default(),
             });
@@ -90,6 +104,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::setup_state,
+            commands::setup_finish,
+            commands::drive_space,
             commands::modules_list,
             commands::set_module_on,
             commands::never_touch_list,
@@ -107,7 +124,6 @@ fn main() {
             tasks::runs_list,
             tasks::run_activity,
             tasks::activity_totals,
-            shortcuts::take_screen,
             shortcuts::shortcuts_pause,
         ])
         .build(tauri::generate_context!())
@@ -120,6 +136,27 @@ fn main() {
             api.prevent_exit();
         }
     });
+}
+
+/// Copies the database from the data folder Handyman used before its id changed, the
+/// first time this version starts. The old folder is left as it was.
+fn bring_old_data(old: &Path, new: &Path) {
+    if new.join(DATABASE_FILES[0]).exists() || !old.join(DATABASE_FILES[0]).exists() {
+        return;
+    }
+    for name in DATABASE_FILES {
+        let from = old.join(name);
+        if from.exists() {
+            let _ = std::fs::copy(&from, new.join(name));
+        }
+    }
+}
+
+/// Whether the main window is open and in front, so the user sees results there and
+/// needs no notification.
+pub fn window_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN_WINDOW)
+        .is_some_and(|window| window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false))
 }
 
 /// Shows the main window, creating it if it was closed.

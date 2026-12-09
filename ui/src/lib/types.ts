@@ -38,6 +38,8 @@ export type Recipe = {
   when: Trigger[];
   if: Condition[];
   do: Step[];
+  /** Set on the ready-made tasks Handyman makes itself. Their steps are fixed. */
+  builtin?: string;
 };
 
 export type Outcome = 'done' | 'skipped' | 'failed' | 'stopped';
@@ -75,7 +77,8 @@ export type TaskView = {
   recipe: Recipe | null;
   /** Why it can't run as it is, such as a module that's turned off. */
   problem: string | null;
-  previewApproved: boolean;
+  /** Why a run is waiting for the user to check it, such as being much bigger than usual. */
+  waiting: string | null;
   lastRun: RunRow | null;
   nextRun: string | null;
   /** Queued or running. */

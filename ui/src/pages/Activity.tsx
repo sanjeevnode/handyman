@@ -1,9 +1,9 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
+import { Empty, Group, Page, PageHeader } from '@/components/Layout';
 import { RunStatusIcon } from '@/components/RunStatus';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { api, errorText, onRunsChanged } from '@/lib/api';
 import { dayHeading, size, STARTED_BY } from '@/lib/format';
 import type { ActivityRow, Outcome, RunRow } from '@/lib/types';
@@ -60,55 +60,54 @@ export function Activity() {
   }
 
   return (
-    <div className="flex max-w-[960px] flex-col gap-5">
-      <header className="flex items-end gap-4">
-        <div className="flex flex-1 flex-col gap-1">
-          <h1 className="m-0 font-display text-title">Activity</h1>
-          <span className="text-muted">What ran, what started it and what happened, newest first.</span>
-        </div>
-        {freed !== null && (
-          <div className="flex flex-col items-end">
-            <span className="text-number font-display">{freed > 0 ? size(freed) : 'None yet'}</span>
-            <span className="text-caption text-muted">freed in {monthFormat.format(new Date())}</span>
-          </div>
-        )}
-      </header>
+    <Page>
+      <PageHeader
+        title="Activity"
+        description="What ran, what started it and what changed, newest first."
+        actions={
+          freed !== null && (
+            <div className="flex flex-col items-end">
+              <span className="font-display text-subtitle">{freed > 0 ? size(freed) : 'Nothing yet'}</span>
+              <span className="text-caption text-muted">freed in {monthFormat.format(new Date())}</span>
+            </div>
+          )
+        }
+      />
 
-      <nav role="tablist" aria-label="Filter runs" className="flex gap-5 border-b border-line">
+      <nav role="tablist" aria-label="Show runs" className="-mt-4 flex gap-1">
         {FILTERS.map((f) => {
           const count = (runs ?? []).filter((run) => f.id === 'all' || run.outcome === f.id).length;
           if (f.id !== 'all' && count === 0) return null;
+          const on = filter === f.id;
           return (
             <button
               key={f.id}
+              type="button"
               role="tab"
-              aria-selected={filter === f.id}
+              aria-selected={on}
               onClick={() => setFilter(f.id)}
               className={cn(
-                '-mb-px border-b-2 pb-2',
-                filter === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-muted hover:text-ink',
+                'relative flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-3 transition-colors',
+                on ? 'text-ink' : 'text-soft hover:bg-hover hover:text-ink',
               )}
             >
-              {f.label} <span className="text-caption text-muted">{count}</span>
+              {f.label}
+              <span className="text-caption text-muted tabular-nums">{count}</span>
+              {on && <span className="absolute inset-x-3 bottom-0 h-[3px] rounded-full bg-brand-light" aria-hidden />}
             </button>
           );
         })}
       </nav>
 
       {problem && <p className="m-0 text-danger-text">{problem}</p>}
-      {runs && runs.length === 0 && (
-        <Card className="p-6 text-soft">Nothing has run yet. When a task runs, what it did shows here.</Card>
-      )}
+      {runs && runs.length === 0 && <Empty title="Nothing has run yet">When a task runs, what it did shows here.</Empty>}
 
       {[...days].map(([day, list]) => (
-        <section key={day} className="flex flex-col gap-2">
-          <h2 className="m-0 text-caption font-semibold text-muted">{day}</h2>
-          <Card className="overflow-hidden">
-            {list.map((run) => (
-              <RunLine key={run.id} run={run} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
-            ))}
-          </Card>
-        </section>
+        <Group key={day} title={day}>
+          {list.map((run) => (
+            <RunLine key={run.id} run={run} open={open === run.id} onToggle={() => setOpen(open === run.id ? null : run.id)} />
+          ))}
+        </Group>
       ))}
 
       {more && (
@@ -118,10 +117,10 @@ export function Activity() {
       )}
 
       <p className="m-0 max-w-[640px] text-caption text-muted">
-        Things sent to the Recycle Bin come back from the Recycle Bin. Permanent deletes, like build folders and temp files,
-        can't be undone, which is why a task shows a preview the first time.
+        Anything sent to the Recycle Bin can be restored from there. Temp files and other things deleted for good can't be
+        brought back.
       </p>
-    </div>
+    </Page>
   );
 }
 
@@ -135,15 +134,21 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div className="border-b border-line last:border-b-0">
-      <button aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-[rgb(245_245_247/0.03)]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex min-h-16 w-full items-start gap-4 px-4 py-3 text-left transition-colors duration-150 hover:bg-hover"
+      >
         <span className="w-11 shrink-0 pt-px text-caption text-muted tabular-nums">{timeFormat.format(new Date(run.startedAt))}</span>
         <RunStatusIcon run={run} className="mt-0.5" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span>
-            <span className="font-semibold">{run.taskName ?? 'A deleted task'}</span>
+            <span className="text-ink">{run.taskName ?? 'A deleted task'}</span>
           </span>
-          <span className="text-caption text-soft">{run.outcome === null ? 'Running…' : run.summary}</span>
-          <span className="text-caption text-muted">{STARTED_BY[run.startedBy] ?? run.startedBy}</span>
+          <span className="text-caption text-muted">
+            {run.outcome === null ? 'Running…' : run.summary} · {STARTED_BY[run.startedBy] ?? run.startedBy}
+          </span>
         </span>
         {run.freedBytes > 0 ? (
           <span className="shrink-0 text-soft tabular-nums">{size(run.freedBytes)}</span>
@@ -155,7 +160,7 @@ function RunLine({ run, open, onToggle }: { run: RunRow; open: boolean; onToggle
         <Chevron className="mt-0.5 size-4 shrink-0 text-muted" />
       </button>
       {open && (
-        <div className="flex flex-col gap-1 px-4 pb-3 pl-[88px]">
+        <div className="flex flex-col gap-1 px-4 pb-4 pl-[100px]">
           {lines === null && <span className="text-caption text-muted">Loading…</span>}
           {lines?.length === 0 && <span className="text-caption text-muted">No changes were made.</span>}
           {lines?.slice(0, 200).map((line) => (

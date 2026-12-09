@@ -12,7 +12,7 @@ type CheckboxProps = {
   className?: string;
 };
 
-/** A tick: Teal with a white tick when on, outlined in Light Grey at 55% when off. */
+/** A tick: Teal with a white tick when on, outlined when off. */
 export function Checkbox({ checked, onCheckedChange, children, label, disabled, className }: CheckboxProps) {
   return (
     <label className={cn('inline-flex items-center gap-2.5', disabled && 'opacity-50', className)}>
@@ -24,8 +24,8 @@ export function Checkbox({ checked, onCheckedChange, children, label, disabled, 
         disabled={disabled}
         onClick={() => onCheckedChange(!checked)}
         className={cn(
-          'grid size-[18px] shrink-0 place-items-center cut-sm',
-          checked ? 'bg-action text-white' : 'border border-off bg-transparent',
+          'grid size-[18px] shrink-0 place-items-center rounded-[var(--radius-control)] transition-colors duration-150',
+          checked ? 'border border-action bg-action text-white' : 'border border-off bg-transparent hover:bg-hover',
         )}
       >
         {checked && <Check className="size-3.5" strokeWidth={3} />}

@@ -4,34 +4,34 @@ import { cn } from '@/lib/utils';
 
 export type NavItem = { id: string; label: string; icon: LucideIcon };
 
-type SideNavProps = { items: NavItem[]; current: string; onSelect: (id: string) => void };
+type SideNavProps = { items: NavItem[]; footer: NavItem[]; current: string; onSelect: (id: string) => void };
 
-/** The side menu: core screens, then the screens of the modules that are on. The selected item is Plum. */
-export function SideNav({ items, current, onSelect }: SideNavProps) {
+/** The side menu, as in Windows 11: the selected item gets a light surface and a Plum marker. */
+export function SideNav({ items, footer, current, onSelect }: SideNavProps) {
+  const item = ({ id, label, icon: Icon }: NavItem) => {
+    const selected = id === current;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-current={selected ? 'page' : undefined}
+        onClick={() => onSelect(id)}
+        className={cn(
+          'relative flex h-9 items-center gap-3 rounded-[var(--radius-control)] px-3 text-left text-body transition-colors duration-150',
+          selected ? 'bg-selected text-ink' : 'text-soft hover:bg-hover hover:text-ink',
+        )}
+      >
+        {selected && <span className="absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-full bg-brand-light" aria-hidden />}
+        <Icon className="size-[18px] shrink-0" strokeWidth={1.5} aria-hidden />
+        {label}
+      </button>
+    );
+  };
   return (
-    <nav aria-label="Handyman sections" className="flex w-[216px] shrink-0 flex-col gap-0.5 bg-chrome px-2 py-3">
-      <div className="flex items-center gap-2.5 px-2.5 pt-1 pb-4">
-        <span className="flex size-6 items-center justify-center bg-brand text-[13px] font-bold text-white cut-md">H</span>
-        <span className="text-[15px] font-semibold text-ink">Handyman</span>
-      </div>
-      {items.map(({ id, label, icon: Icon }) => {
-        const selected = id === current;
-        return (
-          <button
-            key={id}
-            type="button"
-            aria-current={selected ? 'page' : undefined}
-            onClick={() => onSelect(id)}
-            className={cn(
-              'flex h-9 items-center gap-2.5 px-2.5 text-left text-body cut-sm',
-              selected ? 'bg-brand font-semibold text-white' : 'text-muted hover:bg-raised/60 hover:text-ink',
-            )}
-          >
-            <Icon size={18} strokeWidth={2} aria-hidden />
-            {label}
-          </button>
-        );
-      })}
+    <nav aria-label="Handyman sections" className="flex w-[240px] shrink-0 flex-col gap-0.5 bg-chrome px-2 pt-2 pb-3">
+      {items.map(item)}
+      <span className="flex-1" />
+      {footer.map(item)}
     </nav>
   );
 }

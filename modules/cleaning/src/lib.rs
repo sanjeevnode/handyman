@@ -15,10 +15,11 @@ use handyman_module::{
 };
 use handyman_ops::{BinItem, RecycleBin, SystemRecycleBin, delete_forever};
 use handyman_safety::{cloud_folder, is_cloud_placeholder, is_partial_download, last_touched, real_path};
-use handyman_tasks::Step;
+use handyman_tasks::{Recipe, Schedule, Step, Trigger, Weekday};
 use handyman_win::KnownFolder;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
+use serde_json::json;
 
 mod screenshots;
 
@@ -149,6 +150,39 @@ impl Module for Cleaning {
 
     fn actions(&self) -> &'static [ActionInfo] {
         ACTIONS
+    }
+
+    fn ready_made(&self) -> Vec<Recipe> {
+        let sunday_evening = || Trigger::Schedule(Schedule::weekly(Weekday::Sun, "20:00"));
+        vec![
+            Recipe::ready_made(
+                "clear-temp",
+                "Clear Temp folder",
+                Trigger::Startup,
+                Step::with_settings("clearTemp", json!({ "olderThanDays": 2 })),
+            ),
+            Recipe::ready_made(
+                "empty-recycle-bin",
+                "Empty Recycle Bin",
+                sunday_evening(),
+                Step::with_settings("emptyRecycleBin", json!({ "olderThanDays": 30 })),
+            ),
+            Recipe::ready_made(
+                "clear-old-screenshots",
+                "Clear old screenshots",
+                sunday_evening(),
+                Step::with_settings("clearOldScreenshots", json!({ "olderThanDays": 30 })),
+            ),
+            Recipe::ready_made(
+                "clear-old-downloads",
+                "Clear old Downloads",
+                sunday_evening(),
+                Step::with_settings(
+                    "clearOldDownloads",
+                    json!({ "olderThanDays": 30, "types": ["installers", "archives"] }),
+                ),
+            ),
+        ]
     }
 
     fn check_step(&self, step: &Step) -> Result<(), String> {

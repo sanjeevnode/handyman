@@ -1,4 +1,4 @@
-import { FolderCode, FolderInput, ListChecks, Power, SquareTerminal, Trash2, type LucideIcon } from 'lucide-react';
+import { FolderCode, FolderInput, KeyRound, Keyboard, ListChecks, Power, SquareTerminal, Trash2, type LucideIcon } from 'lucide-react';
 
 import type { ModuleState } from '@/lib/modules';
 import type { Recipe } from '@/lib/types';
@@ -8,6 +8,8 @@ const ICONS: Record<string, LucideIcon> = {
   'dev-cleaning': FolderCode,
   organising: FolderInput,
   power: Power,
+  shortcuts: Keyboard,
+  ssh: KeyRound,
   custom: SquareTerminal,
 };
 
