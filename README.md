@@ -79,7 +79,7 @@ You can also work on the screens in a normal browser with `npm run ui:dev` (http
 ## Making a release
 
 1. Change the version in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`.
-2. Merge to `main`, then tag that commit and push the tag:
+2. Merge to `main`. Then either open **Actions → Release → Run workflow** on `main`, or tag that commit and push the tag:
 
 ```bash
 git tag v0.2.0
