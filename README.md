@@ -1,0 +1,103 @@
+# Handyman
+
+A small Windows app that keeps your PC tidy: it cleans junk files, clears old project build folders, sorts Downloads, closes everything and shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and anything that deletes shows you a preview first.
+
+**Status:** Phase 0, project setup. The app runs, lives in the tray and has its database, but it doesn't clean anything yet.
+
+## What works in this build
+
+- **Tray icon.** Closing the window keeps Handyman running in the tray. Quit is in the tray menu.
+- **Start with Windows** (off by default; turn it on in Settings). It then starts quietly in the tray.
+- **One copy at a time.** Opening Handyman again just shows the window.
+- **Local database** (`handyman.db` in your app data folder) with tasks, runs, the activity log, undo records and settings.
+- **Seven modules** you can turn on or off in Settings. Turning one off hides its screens straight away and is remembered.
+- **The look from the design system:** dark Graphite with Plum and Teal, cut corners, Segoe UI Variable, and a square window.
+
+## Try a test build
+
+Each push builds a Windows installer. Open the latest run under **Actions**, download **handyman-setup** and run the `.exe` inside. It's unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
+
+## Build it yourself (Windows)
+
+You need:
+
+- Windows 10 or 11 (WebView2 is already there)
+- [Node.js](https://nodejs.org) 22 or newer
+- [Rust](https://rustup.rs) (stable, the default MSVC toolchain)
+- Visual Studio Build Tools with **Desktop development with C++**
+
+Then:
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+`npm run dev` opens the app with live reload. `npm run build` makes the installer in `target/release/bundle/nsis/`.
+
+To check your changes the way CI does:
+
+```bash
+npm run ui:build
+```
+
+```bash
+cargo fmt --all --check
+```
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```bash
+cargo test --workspace
+```
+
+You can also work on the screens in a normal browser with `npm run ui:dev` (http://localhost:1420). Things that need the app, like Start with Windows, are turned off there.
+
+## How the code is laid out
+
+Handyman is built from **modules**. Each feature area is one module, and every module has the same shape: a Rust crate in `modules/` that lists the task actions it owns and checks their settings, and a folder in `ui/src/modules/` that adds its screens. Modules plug into a shared core and never into each other. Each one can be turned off in **Settings → Modules**: its screens and shortcuts hide, and tasks that use it pause.
+
+```
+crates/          the shared core, always on
+  module/        the contract every module fills in, and the registry
+  tasks/         When → If → Do recipes (steps name an action a module owns)
+  scheduler/     triggers and catching up on missed runs        (phase 1)
+  ops/           delete, move, Recycle Bin, close apps, power   (phase 2)
+  safety/        never-touch folders and the big-change check   (phase 2)
+  scan/          folder scanning, project detection, sizes      (phase 3)
+  store/         SQLite: tasks, runs, activity, undo, settings
+  win/           small, safe wrappers around Windows APIs
+modules/         one crate per feature area
+  cleaning/      Temp, Recycle Bin, old screenshots and Downloads   (phase 2)
+  dev-cleaning/  project build folders, Gradle, package caches     (phase 3)
+  organising/    sorting Downloads, Desktop and any folder          (phase 4)
+  power/         shut down, close everything, timer, free up memory (phase 5)
+  shortcuts/     global shortcuts, quick menu, confirmation box     (phase 5)
+  ssh/           GitHub key and servers from PEM files              (phase 6)
+  custom/        build your own task, run a command                 (phase 7)
+  all/           the list of modules in this build
+app/             the Tauri app: tray, window, commands
+ui/              the React interface
+  src/modules/   each module's screens, plus the list of modules
+```
+
+### Adding a module
+
+1. Make `modules/<id>/` with a crate that implements `handyman_module::Module`: its name card, its actions, and a check for each action's settings, with tests.
+2. Add it to the workspace dependencies in `Cargo.toml` and one line in `modules/all/src/lib.rs`. The tests there make sure no two modules claim the same action.
+3. Make `ui/src/modules/<id>/index.ts` with its screens (or none), and add it to `ui/src/modules/index.ts`.
+
+That's all. The core, the side menu and Settings pick it up from the lists.
+
+## Design and plans
+
+The feature list, architecture, build plan and design system are in the `Handyman` folder of the [project-docs](https://github.com/sanjeevnode/project-docs) repository. The design tokens live in `ui/src/index.css`.
+
+## Licence
+
+[MIT](LICENSE)

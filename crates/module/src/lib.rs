@@ -1,0 +1,292 @@
+//! The contract every Handyman module fills in, and the registry that holds them.
+//!
+//! A module is one feature area: Cleaning, Developer cleaning, Organising, Power and apps,
+//! SSH, Custom tasks or Keyboard shortcuts. Each lives in its own crate under `modules/`,
+//! describes itself with [`ModuleInfo`], lists the action types it owns with
+//! [`ActionInfo`], and checks the settings of its own steps. The core never needs to know
+//! a module's actions, so adding or removing a module touches only `modules/all`.
+//!
+//! Each module can be turned off in Settings. Its screens and tray items then hide, and
+//! tasks that use its actions don't run.
+//!
+//! Phase 1 adds planning and acting to [`Module`], for the task engine to call.
+
+use handyman_tasks::{Recipe, Step};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// Which release an action ships in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Release {
+    #[serde(rename = "v1")]
+    V1,
+    #[serde(rename = "v1.1")]
+    V1_1,
+}
+
+/// What must happen before an action changes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Guard {
+    /// Nothing: it changes nothing that can't be undone at once (sleep, lock).
+    None,
+    /// It deletes or moves files: its first run, and any big change, shows a preview.
+    Preview,
+    /// It ends your work (shut down, close everything): a confirmation box or countdown first.
+    Confirm,
+}
+
+/// A module's name card.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleInfo {
+    /// Stable id, used in settings and by the interface. Lowercase with dashes.
+    pub id: &'static str,
+    /// What people see, such as "Developer cleaning".
+    pub name: &'static str,
+    /// One plain sentence about what it does.
+    pub summary: &'static str,
+    /// Whether it is on before the user changes anything.
+    pub on_by_default: bool,
+    /// The build plan phase that makes it work.
+    pub phase: u8,
+}
+
+/// One action a module owns. `kind` is the step type used in recipes.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionInfo {
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub release: Release,
+    pub guard: Guard,
+    pub needs_admin: bool,
+}
+
+impl ActionInfo {
+    /// A v1 action that doesn't need admin rights.
+    pub const fn new(kind: &'static str, name: &'static str, guard: Guard) -> Self {
+        ActionInfo {
+            kind,
+            name,
+            release: Release::V1,
+            guard,
+            needs_admin: false,
+        }
+    }
+
+    /// Marks it as coming in v1.1.
+    pub const fn later(mut self) -> Self {
+        self.release = Release::V1_1;
+        self
+    }
+
+    /// Marks it as needing a Windows permission prompt.
+    pub const fn admin(mut self) -> Self {
+        self.needs_admin = true;
+        self
+    }
+}
+
+/// What every module provides.
+pub trait Module: Send + Sync {
+    fn info(&self) -> ModuleInfo;
+
+    /// The actions this module owns. Empty for modules that only add screens or services.
+    fn actions(&self) -> &'static [ActionInfo];
+
+    /// Checks one step's settings. Only called with a kind from [`Module::actions`].
+    /// The message is shown to the user, so write it as a plain sentence.
+    fn check_step(&self, step: &Step) -> Result<(), String>;
+}
+
+/// Reads a step's settings into an action's settings type, with a readable error.
+/// Use `#[serde(rename_all = "camelCase", deny_unknown_fields)]` on the type, so typos are caught.
+pub fn settings<T: DeserializeOwned>(step: &Step) -> Result<T, String> {
+    serde_json::from_value(serde_json::Value::Object(step.params.clone()))
+        .map_err(|err| format!("The settings for \"{}\" aren't right: {err}.", step.kind))
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum RegistryError {
+    #[error("two modules use the id \"{0}\"")]
+    DuplicateModule(String),
+    #[error("the action \"{kind}\" is claimed by both \"{first}\" and \"{second}\"")]
+    DuplicateAction {
+        kind: String,
+        first: String,
+        second: String,
+    },
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum StepError {
+    #[error("No module offers \"{0}\". It may come from a newer version of Handyman.")]
+    Unknown(String),
+    #[error("\"{action}\" is part of {module}, which is turned off in Settings.")]
+    ModuleOff { action: String, module: String },
+    #[error("{0}")]
+    BadSettings(String),
+}
+
+/// All modules in this build, checked so that no two claim the same id or action.
+pub struct Registry {
+    modules: Vec<Box<dyn Module>>,
+}
+
+impl Registry {
+    pub fn new(modules: Vec<Box<dyn Module>>) -> Result<Self, RegistryError> {
+        let mut seen_modules: Vec<&str> = Vec::new();
+        let mut seen_actions: Vec<(&str, &str)> = Vec::new();
+        for module in &modules {
+            let id = module.info().id;
+            if seen_modules.contains(&id) {
+                return Err(RegistryError::DuplicateModule(id.to_string()));
+            }
+            seen_modules.push(id);
+            for action in module.actions() {
+                if let Some((_, first)) = seen_actions.iter().find(|(kind, _)| *kind == action.kind) {
+                    return Err(RegistryError::DuplicateAction {
+                        kind: action.kind.to_string(),
+                        first: first.to_string(),
+                        second: id.to_string(),
+                    });
+                }
+                seen_actions.push((action.kind, id));
+            }
+        }
+        Ok(Registry { modules })
+    }
+
+    /// Every module, in the order given.
+    pub fn modules(&self) -> impl Iterator<Item = &dyn Module> {
+        self.modules.iter().map(|module| module.as_ref())
+    }
+
+    /// The module with this id.
+    pub fn get(&self, id: &str) -> Option<&dyn Module> {
+        self.modules().find(|module| module.info().id == id)
+    }
+
+    /// The module that owns an action type.
+    pub fn owner_of(&self, kind: &str) -> Option<&dyn Module> {
+        self.modules()
+            .find(|module| module.actions().iter().any(|action| action.kind == kind))
+    }
+
+    /// The details of an action type.
+    pub fn action(&self, kind: &str) -> Option<&'static ActionInfo> {
+        self.modules()
+            .flat_map(|module| module.actions().iter())
+            .find(|action| action.kind == kind)
+    }
+
+    /// Checks one step: some module owns it, that module is on, and the settings are right.
+    pub fn check_step(&self, step: &Step, is_on: impl Fn(&str) -> bool) -> Result<(), StepError> {
+        let module = self
+            .owner_of(&step.kind)
+            .ok_or_else(|| StepError::Unknown(step.kind.clone()))?;
+        let info = module.info();
+        if !is_on(info.id) {
+            return Err(StepError::ModuleOff {
+                action: step.kind.clone(),
+                module: info.name.to_string(),
+            });
+        }
+        module.check_step(step).map_err(StepError::BadSettings)
+    }
+
+    /// Checks every step of a recipe.
+    pub fn check_recipe(&self, recipe: &Recipe, is_on: impl Fn(&str) -> bool) -> Result<(), StepError> {
+        recipe.steps.iter().try_for_each(|step| self.check_step(step, &is_on))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        id: &'static str,
+        actions: &'static [ActionInfo],
+    }
+
+    impl Module for Fake {
+        fn info(&self) -> ModuleInfo {
+            ModuleInfo {
+                id: self.id,
+                name: "Fake module",
+                summary: "For tests.",
+                on_by_default: true,
+                phase: 0,
+            }
+        }
+        fn actions(&self) -> &'static [ActionInfo] {
+            self.actions
+        }
+        fn check_step(&self, step: &Step) -> Result<(), String> {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Wait {
+                #[allow(dead_code)]
+                seconds: u32,
+            }
+            settings::<Wait>(step).map(|_| ())
+        }
+    }
+
+    const WAIT: &[ActionInfo] = &[ActionInfo::new("wait", "Wait", Guard::None)];
+
+    fn step(json: &str) -> Step {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn refuses_two_modules_with_one_id() {
+        let result = Registry::new(vec![
+            Box::new(Fake { id: "a", actions: &[] }),
+            Box::new(Fake { id: "a", actions: &[] }),
+        ]);
+        assert_eq!(result.err(), Some(RegistryError::DuplicateModule("a".into())));
+    }
+
+    #[test]
+    fn refuses_two_modules_claiming_one_action() {
+        let result = Registry::new(vec![
+            Box::new(Fake { id: "a", actions: WAIT }),
+            Box::new(Fake { id: "b", actions: WAIT }),
+        ]);
+        assert!(matches!(result, Err(RegistryError::DuplicateAction { .. })));
+    }
+
+    #[test]
+    fn checks_steps_through_the_owning_module() {
+        let registry = Registry::new(vec![Box::new(Fake { id: "a", actions: WAIT })]).unwrap();
+        let on = |_: &str| true;
+        assert_eq!(registry.check_step(&step(r#"{"type":"wait","seconds":5}"#), on), Ok(()));
+        assert!(matches!(
+            registry.check_step(&step(r#"{"type":"wait","secs":5}"#), on),
+            Err(StepError::BadSettings(_))
+        ));
+        assert_eq!(
+            registry.check_step(&step(r#"{"type":"fly"}"#), on),
+            Err(StepError::Unknown("fly".into()))
+        );
+    }
+
+    #[test]
+    fn a_step_from_a_module_that_is_off_is_refused() {
+        let registry = Registry::new(vec![Box::new(Fake { id: "a", actions: WAIT })]).unwrap();
+        assert!(matches!(
+            registry.check_step(&step(r#"{"type":"wait","seconds":5}"#), |_| false),
+            Err(StepError::ModuleOff { .. })
+        ));
+    }
+
+    #[test]
+    fn builders_set_release_and_admin() {
+        let later = ActionInfo::new("x", "X", Guard::Preview).later().admin();
+        assert_eq!(later.release, Release::V1_1);
+        assert!(later.needs_admin);
+    }
+}

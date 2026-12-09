@@ -1,0 +1,18 @@
+[package]
+name = "handyman-store"
+description = "SQLite storage: tasks, runs, the activity log, undo records and settings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

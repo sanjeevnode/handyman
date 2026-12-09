@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+
+/*
+ * Handyman design tokens. One fixed dark theme, no light mode.
+ * Source of truth: Handyman/04-design-system.md in the project docs.
+ * Only the user's five colours and shades of them: Near Black, Light Grey, Grey, Plum, Teal.
+ * Amber and Brick are the warning and error colours.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+
+  /* Surfaces */
+  --color-page: #1d1d1f;
+  --color-chrome: #151516; /* side menu, title bar, text boxes */
+  --color-card: #262628;
+  --color-raised: #373739; /* normal buttons, keycaps, icon tiles */
+  --color-raised-edge: #0b0b0c;
+
+  /* Text */
+  --color-ink: #f5f5f7; /* 15.5:1 */
+  --color-muted: #aaaaaa; /* 7.2:1 */
+  --color-soft: #c8c8cb;
+
+  /* Lines, from Light Grey */
+  --color-line: rgb(245 245 247 / 0.08); /* dividers */
+  --color-line-card: rgb(245 245 247 / 0.1); /* card borders */
+  --color-field: rgb(245 245 247 / 0.45); /* text box borders */
+  --color-off: rgb(245 245 247 / 0.55); /* ticks and switches when off */
+
+  /* Brand: Plum */
+  --color-brand: #6e5a8a;
+  --color-brand-light: #8a76a6; /* only the second part of a bar */
+
+  /* Action: Teal */
+  --color-action: #0f766e;
+  --color-action-hover: #12847b;
+  --color-action-edge: #0b5a54;
+  --color-action-text: #3dbdae; /* 7.3:1 */
+  --color-action-tint: #1a3333;
+
+  /* Warning: Amber. Error: Brick. */
+  --color-warn: #e89b4a;
+  --color-warn-tint: #392f25;
+  --color-danger: #b42318;
+  --color-danger-edge: #8a1a12;
+  --color-danger-text: #f2806f;
+  --color-danger-tint: #3b2b2a;
+
+  /* Disabled */
+  --color-disabled: #2a2a2c;
+  --color-disabled-ink: #6e6e72;
+
+  /* Fonts: Windows 11's own, then Windows 10's */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, monospace;
+
+  /* Type ramp (Windows 11) */
+  --text-title: 28px;
+  --text-title--line-height: 36px;
+  --text-title--font-weight: 600;
+  --text-subtitle: 20px;
+  --text-subtitle--line-height: 28px;
+  --text-subtitle--font-weight: 600;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-number: 32px;
+  --text-number--line-height: 40px;
+  --text-number--font-weight: 600;
+  --text-code: 13px;
+  --text-code--line-height: 20px;
+}
+
+/*
+ * Cut corners: the top-left and bottom-right corners are slanted.
+ * corner-shape: bevel turns the radius into a straight cut. Where it isn't supported
+ * the corners show slightly rounded instead, which is fine.
+ */
+@utility cut-sm {
+  border-radius: 4px 0;
+}
+@utility cut-md {
+  border-radius: 6px 0;
+}
+@utility cut-lg {
+  border-radius: 10px 0;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    corner-shape: bevel;
+  }
+
+  /* Radio buttons and anything else that must stay round */
+  .round {
+    corner-shape: round;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+    /* A desktop app, not a web page: no text selection or I-beam by default. */
+    user-select: none;
+    cursor: default;
+  }
+
+  input,
+  textarea,
+  [data-selectable] {
+    user-select: text;
+  }
+
+  button {
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}

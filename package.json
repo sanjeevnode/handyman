@@ -1,0 +1,21 @@
+{
+  "name": "handyman",
+  "private": true,
+  "description": "Keeps your Windows PC tidy on a schedule.",
+  "license": "MIT",
+  "workspaces": ["ui"],
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "ui:dev": "npm run dev --workspace ui",
+    "ui:build": "npm run build --workspace ui",
+    "typecheck": "npm run typecheck --workspace ui"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

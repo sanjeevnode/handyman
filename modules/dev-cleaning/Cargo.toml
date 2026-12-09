@@ -1,0 +1,19 @@
+[package]
+name = "handyman-mod-dev-cleaning"
+description = "Developer cleaning: project build folders, Gradle and package manager caches."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+handyman-module.workspace = true
+handyman-tasks.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

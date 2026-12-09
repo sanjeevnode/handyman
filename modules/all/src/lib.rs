@@ -1,0 +1,88 @@
+//! The list of modules in this build. To add a module (My Day, say), make its crate under
+//! `modules/`, implement `handyman_module::Module`, and add one line to [`all`].
+
+use handyman_module::{Module, Registry};
+
+/// Every module, in the order they appear in Settings.
+pub fn all() -> Vec<Box<dyn Module>> {
+    vec![
+        Box::new(handyman_mod_cleaning::Cleaning),
+        Box::new(handyman_mod_dev_cleaning::DevCleaning),
+        Box::new(handyman_mod_organising::Organising),
+        Box::new(handyman_mod_power::Power),
+        Box::new(handyman_mod_shortcuts::Shortcuts),
+        Box::new(handyman_mod_ssh::Ssh),
+        Box::new(handyman_mod_custom::Custom),
+    ]
+}
+
+/// The registry of every module. The tests below make sure this never fails.
+pub fn registry() -> Registry {
+    Registry::new(all()).expect("no two modules claim the same id or action")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use handyman_mod_shortcuts::{DEFAULTS, Target};
+    use handyman_module::StepError;
+    use handyman_tasks::Recipe;
+
+    #[test]
+    fn the_registry_builds() {
+        assert_eq!(registry().modules().count(), 7);
+    }
+
+    #[test]
+    fn ids_and_action_types_follow_the_naming_rules() {
+        for module in registry().modules() {
+            let id = module.info().id;
+            assert!(id.chars().all(|c| c.is_ascii_lowercase() || c == '-'), "module id {id}");
+            for action in module.actions() {
+                let kind = action.kind;
+                assert!(
+                    kind.chars().next().is_some_and(|c| c.is_ascii_lowercase()),
+                    "action {kind}"
+                );
+                assert!(kind.chars().all(|c| c.is_ascii_alphanumeric()), "action {kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_shortcut_starts_an_action_that_exists() {
+        let registry = registry();
+        for (keys, target) in DEFAULTS {
+            if let Target::Action(kind) = target {
+                assert!(
+                    registry.action(kind).is_some(),
+                    "{keys} starts {kind}, which no module offers"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_architecture_doc_example_is_valid() {
+        let recipe = Recipe::from_json(
+            r#"{
+              "format": 1,
+              "name": "Clean old node_modules",
+              "when": [{ "type": "schedule", "repeat": "weekly", "days": ["sun"], "time": "21:00" }],
+              "if":   [{ "type": "projectNotChangedFor", "days": 14 }],
+              "do":   [{ "type": "cleanProjectFolders", "roots": ["D:\\code"], "projectTypes": ["node"] }]
+            }"#,
+        )
+        .unwrap();
+        let registry = registry();
+        assert_eq!(registry.check_recipe(&recipe, |_| true), Ok(()));
+        assert_eq!(
+            registry.owner_of("cleanProjectFolders").map(|m| m.info().id),
+            Some("dev-cleaning")
+        );
+        assert!(matches!(
+            registry.check_recipe(&recipe, |id| id != "dev-cleaning"),
+            Err(StepError::ModuleOff { .. })
+        ));
+    }
+}

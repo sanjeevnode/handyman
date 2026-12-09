@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["app", "crates/*", "modules/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Shared core
+handyman-module = { path = "crates/module" }
+handyman-ops = { path = "crates/ops" }
+handyman-safety = { path = "crates/safety" }
+handyman-scan = { path = "crates/scan" }
+handyman-scheduler = { path = "crates/scheduler" }
+handyman-store = { path = "crates/store" }
+handyman-tasks = { path = "crates/tasks" }
+handyman-win = { path = "crates/win" }
+
+# Modules
+handyman-modules = { path = "modules/all" }
+handyman-mod-cleaning = { path = "modules/cleaning" }
+handyman-mod-custom = { path = "modules/custom" }
+handyman-mod-dev-cleaning = { path = "modules/dev-cleaning" }
+handyman-mod-organising = { path = "modules/organising" }
+handyman-mod-power = { path = "modules/power" }
+handyman-mod-shortcuts = { path = "modules/shortcuts" }
+handyman-mod-ssh = { path = "modules/ssh" }
+
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# Small and fast: the installer target is 15 MB or less.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

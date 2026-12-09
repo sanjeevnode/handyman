@@ -1,0 +1,13 @@
+[package]
+name = "handyman-safety"
+description = "Safety rules: never-touch folders, the big-change check, and link and cloud-file rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "handyman-ops"
+description = "Low-level operations every module shares: delete, move, rename, Recycle Bin, close apps, power and run a command."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "handyman-modules"
+description = "The list of modules in this build. Add or remove a module here."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+handyman-module.workspace = true
+handyman-mod-cleaning.workspace = true
+handyman-mod-custom.workspace = true
+handyman-mod-dev-cleaning.workspace = true
+handyman-mod-organising.workspace = true
+handyman-mod-power.workspace = true
+handyman-mod-shortcuts.workspace = true
+handyman-mod-ssh.workspace = true
+
+[dev-dependencies]
+handyman-tasks.workspace = true
+
+[lints]
+workspace = true
