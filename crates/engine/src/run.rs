@@ -35,6 +35,10 @@ pub struct RunRequest {
     pub approved: Option<TaskPlan>,
     /// The user said yes to shutting down or closing everything.
     pub confirmed: bool,
+    /// Started by a keyboard shortcut set not to ask. It skips the confirmation box only
+    /// if the task still says so when the run starts: its steps may have changed while
+    /// the run waited for another to finish.
+    pub dont_ask: bool,
 }
 
 impl RunRequest {
@@ -45,6 +49,7 @@ impl RunRequest {
             action: None,
             approved: None,
             confirmed: false,
+            dont_ask: false,
         }
     }
 
@@ -208,7 +213,8 @@ impl Runner<'_> {
             )?,
         };
 
-        if plan.needs_confirm() && !request.confirmed {
+        let confirmed = request.confirmed || (request.dont_ask && recipe.shortcut_dont_ask());
+        if plan.needs_confirm() && !confirmed {
             return Ok(Prepared::Confirm(plan));
         }
         // A step that costs the user work afterwards waits for a look every time.
@@ -740,6 +746,39 @@ mod tests {
         };
         let run = recorded(runner.run(request, &StopFlag::new()).unwrap());
         assert_eq!(run.summary.as_deref(), Some("Done"));
+    }
+
+    #[test]
+    fn a_shortcut_skips_the_box_only_while_its_task_says_so() {
+        let (store, registry, _dir) = setup();
+        let machine = FakeMachine::plugged_in();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.steps = vec![serde_json::from_str(r#"{"type":"fakeShutDown"}"#).unwrap()];
+        recipe.when = vec![handyman_tasks::Trigger::Shortcut {
+            keys: "Ctrl+Alt+S".into(),
+            dont_ask: false,
+        }];
+        let task = save_task(&lock(&store), &registry, None, &recipe, now()).unwrap();
+        let runner = runner(&store, &registry, &machine);
+        let pressed = || RunRequest {
+            dont_ask: true,
+            ..RunRequest::new(task.id, StartedBy::Shortcut)
+        };
+
+        // Not set in the task: the box shows, whatever the key press thought.
+        let asked = runner.run(pressed(), &StopFlag::new()).unwrap();
+        assert!(matches!(asked, RunResult::NeedsConfirm { .. }));
+
+        crate::set_shortcut_dont_ask(&lock(&store), &registry, task.id, true, now()).unwrap();
+        let run = recorded(runner.run(pressed(), &StopFlag::new()).unwrap());
+        assert_eq!(run.summary.as_deref(), Some("Done"));
+
+        // The steps changed while the press waited: it asks again.
+        let mut restart = Recipe::from_json(&lock(&store).task(task.id).unwrap().unwrap().recipe).unwrap();
+        restart.steps = vec![serde_json::from_str(r#"{"type":"fakeRestart"}"#).unwrap()];
+        save_task(&lock(&store), &registry, Some(task.id), &restart, now()).unwrap();
+        let asked = runner.run(pressed(), &StopFlag::new()).unwrap();
+        assert!(matches!(asked, RunResult::NeedsConfirm { .. }));
     }
 
     #[test]

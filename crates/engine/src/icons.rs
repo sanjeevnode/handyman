@@ -133,37 +133,45 @@ pub enum IconChange {
 }
 
 /// What the icons need after the tasks changed. A task with the icon's id but made at
-/// another time is a new task, and the icon's task is gone. An icon under an old name
-/// beside one under the task's name, in the same place, is a spare: a rename that
-/// couldn't delete the old file kept both.
+/// another time is a new task, and the icon's task is gone. A task has one icon in each
+/// place: others there are spares left by a rename that couldn't delete the old file,
+/// and go. The one kept is the one under the task's name, else the newest, which is the
+/// last in the list.
 pub fn icon_changes(icons: &[Icon], tasks: &[TaskRow]) -> Vec<IconChange> {
     icons
         .iter()
-        .filter_map(|icon| {
+        .enumerate()
+        .filter_map(|(at, icon)| {
             let mine = IconTask {
                 task_id: icon.task_id,
                 made: icon.made,
             };
-            match tasks.iter().find(|task| mine.is(task)) {
-                None => Some(IconChange::Remove(icon.clone())),
-                Some(task) if task.name.trim() != icon.name => {
-                    let name = task.name.trim();
-                    let spare = icons.iter().any(|other| {
-                        other.task_id == icon.task_id
-                            && other.made == icon.made
-                            && other.place == icon.place
-                            && other.name == name
-                    });
-                    Some(if spare {
-                        IconChange::Remove(icon.clone())
-                    } else {
-                        IconChange::Rename {
-                            icon: icon.clone(),
-                            name: name.to_string(),
-                        }
-                    })
-                }
-                Some(_) => None,
+            let Some(task) = tasks.iter().find(|task| mine.is(task)) else {
+                return Some(IconChange::Remove(icon.clone()));
+            };
+            let name = task.name.trim();
+            let together: Vec<usize> = icons
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| {
+                    other.task_id == icon.task_id && other.made == icon.made && other.place == icon.place
+                })
+                .map(|(at, _)| at)
+                .collect();
+            let kept = together
+                .iter()
+                .copied()
+                .find(|&at| icons[at].name == name)
+                .or(together.last().copied());
+            if kept != Some(at) {
+                Some(IconChange::Remove(icon.clone()))
+            } else if icon.name != name {
+                Some(IconChange::Rename {
+                    icon: icon.clone(),
+                    name: name.to_string(),
+                })
+            } else {
+                None
             }
         })
         .collect()
@@ -297,6 +305,19 @@ mod tests {
                 IconChange::Remove(spare[0].clone()),
                 IconChange::Rename {
                     icon: spare[2].clone(),
+                    name: "Clear Temp folder".into(),
+                },
+            ]
+        );
+
+        // Renamed again before the spare went: the newest is renamed, the spare goes.
+        let twice = vec![icon(&temp, Place::Desktop, "A"), icon(&temp, Place::Desktop, "B")];
+        assert_eq!(
+            icon_changes(&twice, &tasks),
+            vec![
+                IconChange::Remove(twice[0].clone()),
+                IconChange::Rename {
+                    icon: twice[1].clone(),
                     name: "Clear Temp folder".into(),
                 },
             ]

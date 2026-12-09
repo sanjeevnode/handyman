@@ -45,8 +45,12 @@ const MAIN_WINDOW: &str = "main";
 /// Passed by the "start with Windows" entry, so Handyman starts quietly in the tray.
 const STARTED_BY_WINDOWS: &str = "--autostart";
 
-/// Passed by the uninstaller, so Handyman deletes the task icons it made and ends. An
-/// update doesn't pass it, and keeps them.
+/// Passed by the uninstaller with a file, before anything is deleted: Handyman writes the
+/// task icons it made into the file and ends. See `windows/hooks.nsh`.
+const LIST_ICONS: &str = "--list-icons";
+
+/// Passed by the uninstaller with that file, once the uninstall is done: Handyman deletes
+/// the icons listed in it and ends.
 const REMOVE_ICONS: &str = "--remove-icons";
 
 /// Whether this copy has run the "At startup" tasks, which run once a session.
@@ -97,10 +101,23 @@ fn main() {
         std::process::exit(code);
     }
     let context = tauri::generate_context!();
-    if args.iter().any(|arg| arg == REMOVE_ICONS) {
+    // The uninstaller's two halves. Either ends here, with or without its file: it never
+    // starts Handyman.
+    let file_after = |flag: &str| {
+        let at = args.iter().position(|arg| arg == flag)?;
+        Some(args.get(at + 1).map(Path::new))
+    };
+    if let Some(list) = file_after(LIST_ICONS) {
         // Where Tauri keeps the data folder: the user's roaming AppData, under the app's id.
-        if let Some(folder) = dirs::data_dir() {
-            icons::remove_all(&folder.join(&context.config().identifier).join(DATABASE_FILES[0]));
+        if let (Some(list), Some(folder)) = (list, dirs::data_dir()) {
+            let database = folder.join(&context.config().identifier).join(DATABASE_FILES[0]);
+            icons::list_for_uninstall(&database, list);
+        }
+        std::process::exit(0);
+    }
+    if let Some(list) = file_after(REMOVE_ICONS) {
+        if let Some(list) = list {
+            icons::remove_listed(list);
         }
         std::process::exit(0);
     }
@@ -127,14 +144,14 @@ fn main() {
             Some(vec![STARTED_BY_WINDOWS]),
         ))
         .setup(|app| {
+            let data_folder = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_folder)?;
+            logfile::start(&data_folder.join(LOG_FOLDER));
             // Before any window: a copy a task's icon started would otherwise be taken
             // for that task's pinned button.
             if let Err(error) = handyman_win::set_app_id(&app.config().identifier) {
                 log::warn!("Couldn't set the taskbar id: {error}");
             }
-            let data_folder = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_folder)?;
-            logfile::start(&data_folder.join(LOG_FOLDER));
             log::info!(
                 "Handyman {} started{}",
                 app.package_info().version,

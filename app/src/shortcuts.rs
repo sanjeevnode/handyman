@@ -266,8 +266,9 @@ fn run(app: &AppHandle, task_id: i64, dont_ask: bool) {
     if dont_ask && let Err(error) = crate::confirm::settle_ticks(app, task_id) {
         log::warn!("Couldn't settle the ticks for task {task_id}: {error}");
     }
+    // Whether it asks is decided when the run starts, from the task as it is then.
     let request = RunRequest {
-        confirmed: dont_ask,
+        dont_ask,
         ..RunRequest::new(task_id, StartedBy::Shortcut)
     };
     // Holding the keys down, or pressing them twice, runs it once.

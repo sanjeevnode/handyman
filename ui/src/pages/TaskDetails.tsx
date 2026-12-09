@@ -37,8 +37,8 @@ function keysOf(recipe: Recipe): string {
 }
 
 /**
- * Whether the task's keys run it without asking, as set in Settings. It was said yes to for
- * the saved keys, so other keys ask first again, as Handyman does when it saves them.
+ * Whether the task's keys run it without asking, as set in Settings. Handyman keeps it only
+ * for the saved keys, however they're written: other keys ask first again.
  */
 function dontAskOf(recipe: Recipe): boolean {
   return recipe.when.some((t) => t.type === 'shortcut' && t.dontAsk === true);
@@ -68,8 +68,8 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
   const [deleting, setDeleting] = useState(false);
   const [copying, setCopying] = useState(false);
   const [exported, setExported] = useState<string | null>(null);
-  // The keys as saved, and whether they ask first.
-  const [savedKeys, setSavedKeys] = useState({ keys: '', dontAsk: false });
+  // Whether the saved keys skip asking. Handyman decides on save whether new keys keep it.
+  const [savedKeys, setSavedKeys] = useState({ dontAsk: false });
   const { run, starting, notice } = useRun();
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
       (task) => {
         const recipe = task.recipe ?? blank();
         setDraft(recipe);
-        setSavedKeys({ keys: keysOf(recipe), dontAsk: dontAskOf(recipe) });
+        setSavedKeys({ dontAsk: dontAskOf(recipe) });
       },
       (error) => setProblem(errorText(error)),
     );
@@ -250,10 +250,7 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
           below={
             <KeyRecorder
               keys={keys}
-              onChange={(next) => {
-                const same = next.trim().toLowerCase() === savedKeys.keys.toLowerCase();
-                update({ when: joinWhen(primary, next, same && savedKeys.dontAsk) });
-              }}
+              onChange={(next) => update({ when: joinWhen(primary, next, savedKeys.dontAsk) })}
             />
           }
         />

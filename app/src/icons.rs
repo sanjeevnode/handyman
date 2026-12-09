@@ -219,19 +219,43 @@ pub fn sync(app: &AppHandle) {
     }
 }
 
-/// The uninstaller's job: deletes every task icon Handyman made, and the Start menu
-/// folder with the last of them, and forgets them. Copies pinned to the taskbar are
-/// Windows' own, and stay.
-pub fn remove_all(database: &Path) {
+/// The uninstaller's first half, before anything is deleted: writes the icons Handyman
+/// made to `out`, for [`remove_listed`]. The database may be gone by the end, and until
+/// then the uninstall can still be cancelled. Writes nothing when there are none.
+pub fn list_for_uninstall(database: &Path, out: &Path) {
     if !database.exists() {
         return;
     }
     let Ok(store) = Store::open(database) else {
         return;
     };
-    let Ok(list) = icons(&store) else { return };
-    let left: Vec<Icon> = list.into_iter().filter(|icon| remove(icon).is_err()).collect();
-    let _ = set_icons(&store, &left);
+    let list = icons(&store).unwrap_or_default();
+    if !list.is_empty()
+        && let Ok(json) = serde_json::to_string(&list)
+    {
+        let _ = std::fs::write(out, json);
+    }
+}
+
+/// The uninstaller's second half, once Handyman is uninstalled: deletes the icons listed
+/// by [`list_for_uninstall`], and the Start menu folder with the last of them. Only
+/// shortcut files are deleted, whatever the list says. Copies pinned to the taskbar are
+/// Windows' own, and stay.
+pub fn remove_listed(list: &Path) {
+    let Ok(text) = std::fs::read_to_string(list) else {
+        return;
+    };
+    let Ok(icons) = serde_json::from_str::<Vec<Icon>>(&text) else {
+        return;
+    };
+    for icon in icons {
+        let is_link = Path::new(&icon.path)
+            .extension()
+            .is_some_and(|ending| ending.eq_ignore_ascii_case("lnk"));
+        if is_link {
+            let _ = remove(&icon);
+        }
+    }
 }
 
 /// Runs the task an icon was clicked for, in the background like its keyboard shortcut.
@@ -275,7 +299,8 @@ mod tests {
         let desktop = dir.path().join("Desktop").join("Clear Temp folder.lnk");
         let folder = dir.path().join("Programs").join(START_MENU_FOLDER);
         let start_menu = folder.join("Clear Temp folder.lnk");
-        for file in [&desktop, &start_menu] {
+        let not_a_link = dir.path().join("Desktop").join("notes.txt");
+        for file in [&desktop, &start_menu, &not_a_link] {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, b"lnk").unwrap();
         }
@@ -285,19 +310,32 @@ mod tests {
             let list = [
                 icon(1, Place::Desktop, &desktop),
                 icon(1, Place::StartMenu, &start_menu),
+                icon(2, Place::Desktop, &not_a_link),
             ];
             set_icons(&store, &list).unwrap();
         }
+        let list = dir.path().join("icons.json");
 
-        remove_all(&database);
+        // The first half only lists them.
+        list_for_uninstall(&database, &list);
+        assert!(desktop.exists() && start_menu.exists());
+        assert_eq!(icons(&Store::open(&database).unwrap()).unwrap().len(), 3);
+
+        // The second half works without the database, which may be gone by then.
+        for file in ["handyman.db", "handyman.db-wal", "handyman.db-shm"] {
+            let _ = std::fs::remove_file(dir.path().join(file));
+        }
+        remove_listed(&list);
         assert!(!desktop.exists());
         assert!(!start_menu.exists());
         assert!(!folder.exists());
-        assert!(icons(&Store::open(&database).unwrap()).unwrap().is_empty());
+        assert!(not_a_link.exists(), "only shortcut files are deleted");
 
-        // No database, as when Handyman never started: nothing to do.
-        remove_all(&dir.path().join("none").join("handyman.db"));
-        assert!(!dir.path().join("none").exists());
+        // No database, as when Handyman never started: no list, nothing to do.
+        let none = dir.path().join("none.json");
+        list_for_uninstall(&dir.path().join("none").join("handyman.db"), &none);
+        assert!(!none.exists());
+        remove_listed(&none);
     }
 
     #[test]

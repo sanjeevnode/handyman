@@ -247,6 +247,7 @@ fn asks_again(registry: &Registry, old: Option<&Recipe>, new: &Recipe) -> bool {
         kinds.dedup();
         kinds
     };
+    // Compared as keys, so the same keys written another way ("Alt+Ctrl+T") are the same.
     let keys_changed = old.shortcut().is_some_and(|keys| Some(keys) != new.shortcut());
     keys_changed || asking(old) != asking(new)
 }
@@ -710,7 +711,7 @@ mod tests {
         same.steps[0].params.insert("closeEverythingFirst".into(), false.into());
         same.steps.push(handyman_tasks::Step::new("fakeRun"));
         same.when = vec![Trigger::Shortcut {
-            keys: "ctrl+alt+t".into(),
+            keys: "Alt+Ctrl+T".into(),
             dont_ask: true,
         }];
         assert!(dont_ask(
@@ -762,6 +763,23 @@ mod tests {
         save_task(&store, &registry, Some(task.id), &keyless, now()).unwrap();
         assert!(dont_ask(
             &save_task(&store, &registry, Some(task.id), &with_keys, now()).unwrap()
+        ));
+
+        // Keys saved before they were tidied are the same keys written another way.
+        let mut untidy = saved(&quiet(&store));
+        untidy.when = vec![Trigger::Shortcut {
+            keys: "alt+ctrl+t".into(),
+            dont_ask: true,
+        }];
+        store
+            .update_task(task.id, &untidy.name, true, &untidy.to_json().unwrap(), now())
+            .unwrap();
+        untidy.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+T".into(),
+            dont_ask: true,
+        }];
+        assert!(dont_ask(
+            &save_task(&store, &registry, Some(task.id), &untidy, now()).unwrap()
         ));
     }
 }
