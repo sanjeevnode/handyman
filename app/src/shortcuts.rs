@@ -1,17 +1,22 @@
-//! Keyboard shortcuts that run tasks. They work anywhere, even with the window closed,
-//! while Handyman is in the tray.
+//! Keyboard shortcuts. They work anywhere, even with the window closed, while Handyman is
+//! in the tray.
 //!
-//! The shortcuts come from the tasks: each task that is on and starts "With a keyboard
-//! shortcut" gets one. [`sync`] registers them again after anything that could change
-//! them: saving, deleting or turning a task on or off, and turning the Keyboard shortcuts
-//! module on or off.
+//! Each task that is on and starts "With a keyboard shortcut" gets one; the ready-made
+//! Shut down, Restart and Close everything tasks carry Win + Ctrl + Alt + S, R and Q. The
+//! app has three of its own: the quick menu, the shutdown timer and Clean up now, whose
+//! keys the user can change or turn off in Settings. [`sync`] registers them all again
+//! after anything that could change them.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use handyman_engine::{RunRequest, StartedBy, lock, module_is_on, shortcut_tasks};
+use handyman_engine::{RunRequest, StartedBy, app_shortcuts, lock, module_is_on, set_app_shortcut, shortcut_tasks};
+use handyman_mod_shortcuts::{Target, app_shortcuts as usual_app_shortcuts};
+use handyman_tasks::Keys;
+use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::AppState;
 
@@ -20,6 +25,45 @@ use crate::AppState;
 pub struct Shortcuts {
     /// Why a task's shortcut does nothing, by task, such as keys another app has taken.
     problems: Mutex<HashMap<i64, String>>,
+    /// The same for the app's own shortcuts, by id.
+    app_problems: Mutex<HashMap<&'static str, String>>,
+}
+
+/// The app's own shortcuts: the quick action each starts, and its name in Settings.
+fn app_shortcut(target: Target) -> Option<(&'static str, &'static str)> {
+    match target {
+        Target::QuickMenu => Some(("quick", "Quick menu")),
+        Target::Timer => Some(("timer", "Shutdown timer")),
+        Target::CleanUpNow => Some(("cleanUp", "Clean up now")),
+        Target::Task(_) => None,
+    }
+}
+
+/// The app's own shortcuts with the keys they use now: (id, name, keys, usual keys).
+/// Keys are `None` for one the user turned off.
+fn app_shortcut_keys(app: &AppHandle) -> Vec<(&'static str, &'static str, Option<Keys>, Keys)> {
+    let state = app.state::<AppState>();
+    let changed = app_shortcuts(&lock(&state.store)).unwrap_or_default();
+    usual_app_shortcuts()
+        .filter_map(|(usual, target)| {
+            let (id, name) = app_shortcut(target)?;
+            let usual = Keys::parse(usual).ok()?;
+            let keys = match changed.get(id) {
+                Some(Some(keys)) => Keys::parse(keys).ok(),
+                Some(None) => None,
+                None => Some(usual.clone()),
+            };
+            Some((id, name, keys, usual))
+        })
+        .collect()
+}
+
+/// The keys of the app's own shortcuts by quick action id, for the quick menu.
+pub fn app_keys(app: &AppHandle) -> Vec<(&'static str, String)> {
+    app_shortcut_keys(app)
+        .into_iter()
+        .filter_map(|(id, _, keys, _)| keys.map(|keys| (id, keys.to_string())))
+        .collect()
 }
 
 impl Shortcuts {
@@ -82,6 +126,111 @@ pub fn sync(app: &AppHandle) {
         }
     }
     *hold(&state.shortcuts.problems) = problems;
+
+    let mut app_problems = HashMap::new();
+    let power_on = module_is_on(&lock(&state.store), &state.modules, "power").unwrap_or(false);
+    for (id, name, keys, _) in app_shortcut_keys(app) {
+        let Some(keys) = keys else { continue };
+        if !module_on || (id == "timer" && !power_on) {
+            continue;
+        }
+        let registered = keys
+            .hotkey_text()
+            .parse::<Shortcut>()
+            .map_err(|error| error.to_string())
+            .and_then(|shortcut| {
+                global
+                    .on_shortcut(shortcut, move |app, _shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            start(app, id, name);
+                        }
+                    })
+                    .map_err(|error| error.to_string())
+            });
+        if registered.is_err() {
+            app_problems.insert(
+                id,
+                format!("{keys} doesn't work: Windows, another app or a task already uses it. Pick other keys."),
+            );
+        }
+    }
+    *hold(&state.shortcuts.app_problems) = app_problems;
+}
+
+/// One of the app's own shortcuts was pressed. If it can't do anything, such as Clean up
+/// now with no cleaning task on, a notification says why.
+fn start(app: &AppHandle, id: &str, name: &str) {
+    if let Err(why) = crate::actions::dispatch(app, id, StartedBy::Shortcut) {
+        let _ = app.notification().builder().title(name).body(why).show();
+    }
+}
+
+/// A shortcut as Settings lists it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutView {
+    /// The app's own shortcut id, such as "quick", or "task:12".
+    id: String,
+    name: String,
+    /// The keys now; none when turned off.
+    keys: Option<String>,
+    /// The usual keys, for the app's own shortcuts.
+    usual: Option<String>,
+    /// The task, for a task's shortcut: it is changed on the task.
+    task_id: Option<i64>,
+    /// The task is on, so its shortcut works.
+    on: bool,
+    problem: Option<String>,
+}
+
+/// Every shortcut: the app's own, then each task's.
+#[tauri::command]
+pub fn shortcuts_list(app: AppHandle) -> Vec<ShortcutView> {
+    let state = app.state::<AppState>();
+    let app_problems = hold(&state.shortcuts.app_problems).clone();
+    let mut list: Vec<ShortcutView> = app_shortcut_keys(&app)
+        .into_iter()
+        .map(|(id, name, keys, usual)| ShortcutView {
+            id: id.into(),
+            name: name.into(),
+            on: keys.is_some(),
+            keys: keys.map(|keys| keys.to_string()),
+            usual: Some(usual.to_string()),
+            task_id: None,
+            problem: app_problems.get(id).cloned(),
+        })
+        .collect();
+    let tasks = shortcut_tasks(&lock(&state.store), false).unwrap_or_default();
+    let enabled: Vec<i64> = shortcut_tasks(&lock(&state.store), true)
+        .unwrap_or_default()
+        .iter()
+        .map(|task| task.task_id)
+        .collect();
+    list.extend(tasks.into_iter().map(|task| ShortcutView {
+        id: format!("task:{}", task.task_id),
+        name: task.name,
+        keys: Some(task.keys.to_string()),
+        usual: None,
+        task_id: Some(task.task_id),
+        on: enabled.contains(&task.task_id),
+        problem: state.shortcuts.problem(task.task_id),
+    }));
+    list
+}
+
+/// Changes the keys of one of the app's own shortcuts, or with none turns it off.
+#[tauri::command]
+pub fn app_shortcut_set(app: AppHandle, id: String, keys: Option<String>) -> Result<(), String> {
+    let known = usual_app_shortcuts().any(|(_, target)| app_shortcut(target).is_some_and(|(known, _)| known == id));
+    if !known {
+        return Err(format!("\"{id}\" isn't one of Handyman's shortcuts."));
+    }
+    {
+        let state = app.state::<AppState>();
+        set_app_shortcut(&lock(&state.store), &id, keys.as_deref()).map_err(|error| error.to_string())?;
+    }
+    sync(&app);
+    Ok(())
 }
 
 /// Runs a task because its shortcut was pressed. It runs in the background like any other

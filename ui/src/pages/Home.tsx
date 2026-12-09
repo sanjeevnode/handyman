@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { FreedChart } from '@/components/FreedChart';
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
+import { PauseBanner, usePause } from '@/components/Pause';
+import { PowerActions } from '@/components/PowerActions';
 import { RunStatusIcon } from '@/components/RunStatus';
 import { RunsLine } from '@/components/RunsLine';
 import { Button } from '@/components/ui/button';
@@ -48,7 +50,8 @@ export function Home() {
     return onRunsChanged(load);
   }, [load]);
 
-  const { run, starting, notice, dialog } = useRun(load);
+  const { run, starting, notice } = useRun(load);
+  const paused = usePause();
 
   const on = (tasks ?? []).filter((task) => task.enabled);
   const waiting = (tasks ?? []).filter((task) => task.waiting);
@@ -66,11 +69,15 @@ export function Home() {
             ? ' '
             : on.length === 0
               ? 'No task is on yet. Turn one on in Tasks and it runs in the background.'
-              : `Running in the background. ${on.length} of ${tasks.length} tasks are on, and each one ends with a notification.`
+              : paused.pause?.how
+                ? `${on.length} of ${tasks.length} tasks are on, and they're paused.`
+                : `Running in the background. ${on.length} of ${tasks.length} tasks are on, and each one ends with a notification.`
         }
       />
 
       {problem && <p className="m-0 text-danger-text">{problem}</p>}
+
+      <PauseBanner pause={paused.pause} onResume={() => paused.set('off')} />
 
       {waiting.map((task) => (
         <Card key={task.id} className="flex items-center gap-3 border-warn/50 px-4 py-3">
@@ -106,6 +113,8 @@ export function Home() {
           {weeks && <FreedChart weeks={weeks} />}
         </section>
       </Card>
+
+      <PowerActions />
 
       <div className="grid grid-cols-1 gap-8 min-[1100px]:grid-cols-2">
         <Group title="Coming up" actions={<Button size="sm" variant="quiet" onClick={() => go({ page: 'tasks' })}>All tasks</Button>}>
@@ -159,8 +168,6 @@ export function Home() {
           ))}
         </Group>
       </div>
-
-      {dialog}
     </Page>
   );
 }

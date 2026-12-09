@@ -55,6 +55,12 @@ const NEVER: &[&str] = &[
 /// desktop and taskbar, so it is never ended.
 const EXPLORER: &str = "explorer.exe";
 
+/// Whether Close everything and Close apps leave this program alone whatever the lists
+/// say: Windows' own parts, security software and File Explorer. `exe` is lowercase.
+pub fn never_closed(exe: &str) -> bool {
+    NEVER.contains(&exe) || exe == EXPLORER
+}
+
 /// The switches of a Close everything step.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

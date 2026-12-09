@@ -1,11 +1,12 @@
 //! The worker: one thread that runs tasks one at a time, so two tasks never work on the
-//! same files at once. Runs come from the window (Run now), the clock and startup.
+//! same files at once. Runs come from the window (Run now), the clock, startup, new files,
+//! shortcuts, the tray, the quick menu and the shutdown timer.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use handyman_engine::{RunRequest, RunResult, Runner, StartedBy, StopFlag, TaskPlan};
+use handyman_engine::{ACTION, RunRequest, RunResult, Runner, StartedBy, StopFlag, TaskPlan};
 use handyman_safety::size_text as size;
 use handyman_store::Outcome;
 use serde::Serialize;
@@ -23,6 +24,9 @@ pub type Reply = Result<RunResult, String>;
 struct Job {
     request: RunRequest,
     reply: Option<Sender<Reply>>,
+    /// The user is watching it in the confirmation box: it shows progress there and asks
+    /// about apps that won't close.
+    watched: bool,
 }
 
 /// The run in progress.
@@ -76,16 +80,32 @@ impl Worker {
             }
             queued.push(task_id);
         }
-        let _ = self.jobs.send(Job { request, reply: None });
+        let _ = self.jobs.send(Job {
+            request,
+            reply: None,
+            watched: false,
+        });
     }
 
-    /// Queues a run and returns where its result will arrive.
-    pub fn submit(&self, request: RunRequest) -> Receiver<Reply> {
+    /// Queues a run the user said yes to in the confirmation box, which shows how it goes.
+    pub fn queue_watched(&self, request: RunRequest) {
+        lock(&self.queued).push(request.task_id);
+        let _ = self.jobs.send(Job {
+            request,
+            reply: None,
+            watched: true,
+        });
+    }
+
+    /// Queues a run and returns where its result will arrive. With `watched`, questions
+    /// about apps that won't close come up in the confirmation box.
+    pub fn submit(&self, request: RunRequest, watched: bool) -> Receiver<Reply> {
         let (reply, answer) = channel();
         lock(&self.queued).push(request.task_id);
         let _ = self.jobs.send(Job {
             request,
             reply: Some(reply),
+            watched,
         });
         answer
     }
@@ -128,9 +148,15 @@ type Shared = (
 );
 
 fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Shared) {
-    for Job { request, reply } in inbox {
+    for Job {
+        request,
+        reply,
+        watched,
+    } in inbox
+    {
         let task_id = request.task_id;
         let started_by = request.started_by;
+        let asked = request.clone();
         let stop = StopFlag::new();
         *lock(&current) = Some(Current {
             task_id,
@@ -140,11 +166,12 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
         let _ = app.emit(RUNS_CHANGED, RunsChanged { task_id, running: true });
 
         let state = app.state::<AppState>();
+        let in_the_box = crate::confirm::BoxPrompt::new(app.clone(), started_by);
         let runner = Runner {
             store: &state.store,
             registry: &state.modules,
             machine: &ThisPc,
-            prompt: &handyman_module::Unseen,
+            prompt: if watched { &in_the_box } else { &handyman_module::Unseen },
         };
         let result = {
             // Low CPU and disk priority while scanning and deleting, so the PC stays quick.
@@ -161,8 +188,16 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
             },
         );
 
+        if watched {
+            crate::confirm::finished(&app);
+        }
         match &result {
-            Ok(RunResult::NeedsPreview { plan, .. } | RunResult::NeedsConfirm { plan }) => {
+            // It ends the user's work, so the confirmation box asks first, whatever
+            // started it. The box runs it again with the user's yes.
+            Ok(RunResult::NeedsConfirm { plan }) => {
+                crate::confirm::ask(&app, asked, plan.clone());
+            }
+            Ok(RunResult::NeedsPreview { plan, .. }) => {
                 lock(&previews).insert(task_id, plan.clone());
             }
             Ok(RunResult::Recorded { .. }) => {
@@ -172,7 +207,11 @@ fn work(app: AppHandle, inbox: Receiver<Job>, (current, queued, previews): Share
         }
         // Every run happens here in the background, whatever started it. Its result shows
         // as a notification, unless the window is in front, where the user sees it anyway.
-        if !started_by.by_the_user() || !crate::window_in_front(&app) {
+        // An action of its own, such as Lock, shows what it did: only a failure is told.
+        let quiet_action = task_id == ACTION
+            && matches!(&result, Ok(RunResult::Recorded { run }) if run.outcome != Some(Outcome::Failed));
+        let asking = matches!(&result, Ok(RunResult::NeedsConfirm { .. }));
+        if !asking && !quiet_action && (!started_by.by_the_user() || !crate::window_in_front(&app)) {
             notify(&app, &result, started_by);
         }
         if let Some(reply) = reply {
@@ -212,7 +251,7 @@ fn notify(app: &AppHandle, result: &Reply, started_by: StartedBy) {
         ),
         Ok(RunResult::NeedsConfirm { plan }) => (
             format!("{} is waiting for you", plan.task_name),
-            "Nothing was changed. Open Handyman to say yes.".into(),
+            "Nothing was changed. Say yes in the confirmation box.".into(),
         ),
         Err(message) => ("A task couldn't run".into(), message.clone()),
     };

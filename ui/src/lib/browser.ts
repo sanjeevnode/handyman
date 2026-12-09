@@ -4,7 +4,21 @@
  * be looked at and worked on without building the app. Nothing here runs in Handyman.
  */
 import type { ModuleState } from '@/lib/modules';
-import type { ActivityRow, Recipe, RunResult, RunRow, TaskPlan, TaskView, Trigger } from '@/lib/types';
+import type {
+  ActivityRow,
+  AppLists,
+  Asking,
+  MemoryView,
+  PauseView,
+  QuickItem,
+  Recipe,
+  RunResult,
+  RunRow,
+  ShortcutView,
+  TaskPlan,
+  TaskView,
+  Trigger,
+} from '@/lib/types';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -120,7 +134,7 @@ const recipes: Recipe[] = [
     format: 1,
     name: 'Quick clean-up',
     enabled: true,
-    when: [{ type: 'shortcut', keys: 'Win+Ctrl+Alt+C' }],
+    when: [{ type: 'shortcut', keys: 'Win+Ctrl+Alt+1' }],
     if: [],
     do: [{ type: 'clearTemp', olderThanDays: 1 }, { type: 'emptyRecycleBin' }],
   },
@@ -151,6 +165,24 @@ const recipes: Recipe[] = [
     do: [{ type: 'sortScreenshotsByMonth', leaveThisMonth: true }],
     builtin: 'sort-screenshots-by-month',
   },
+  // Power and apps: a shortcut only opens the confirmation box, so these start on.
+  ...(
+    [
+      ['Shut down', 'shutDown', 'S', 'shut-down'],
+      ['Restart', 'restart', 'R', 'restart'],
+      ['Close everything', 'closeEverything', 'Q', 'close-everything'],
+    ] as const
+  ).map(
+    ([name, type, key, builtin]): Recipe => ({
+      format: 1,
+      name,
+      enabled: true,
+      when: [{ type: 'shortcut', keys: `Win+Ctrl+Alt+${key}` }],
+      if: [],
+      do: [{ type }],
+      builtin,
+    }),
+  ),
 ];
 
 let nextId = 1;
@@ -277,6 +309,106 @@ export function subscribe(callback: () => void) {
 const changed = () => listeners.forEach((callback) => callback());
 
 const TEMP = 'C:\\Users\\you\\AppData\\Local\\Temp';
+
+/* Phase 5: power and apps, the confirmation box, the quick menu, pause and memory. */
+const POWER: [string, string][] = [
+  ['shutDown', 'Shut down'],
+  ['restart', 'Restart'],
+  ['signOut', 'Sign out'],
+  ['sleep', 'Sleep'],
+  ['lock', 'Lock'],
+  ['closeEverything', 'Close everything'],
+];
+let timerAt: string | null = null;
+let pause: PauseView = { how: null, until: null };
+let appLists: AppLists = { neverClose: ['onenote.exe'], alsoClose: ['slack.exe', 'steam.exe'] };
+const appKeys: Record<string, string | null> = {};
+const APP_SHORTCUTS: [string, string, string][] = [
+  ['quick', 'Quick menu', 'Win+Ctrl+Alt+H'],
+  ['timer', 'Shutdown timer', 'Win+Ctrl+Alt+T'],
+  ['cleanUp', 'Clean up now', 'Win+Ctrl+Alt+C'],
+];
+const MEMORY: MemoryView = {
+  total: 16 * GB,
+  used: 11.2 * GB,
+  apps: [
+    { name: 'Google Chrome', exe: 'chrome.exe', bytes: 2.9 * GB, processes: 31, open: true, kept: false },
+    { name: 'Docker Desktop', exe: 'docker desktop.exe', bytes: 1.6 * GB, processes: 4, open: false, kept: false },
+    { name: 'Visual Studio Code', exe: 'code.exe', bytes: 1.3 * GB, processes: 14, open: true, kept: false },
+    { name: 'Microsoft Teams', exe: 'ms-teams.exe', bytes: 820 * MB, processes: 6, open: true, kept: false },
+    { name: 'Slack', exe: 'slack.exe', bytes: 610 * MB, processes: 5, open: false, kept: false },
+    { name: 'Spotify', exe: 'spotify.exe', bytes: 340 * MB, processes: 4, open: true, kept: false },
+    { name: 'OneNote', exe: 'onenote.exe', bytes: 290 * MB, processes: 1, open: true, kept: true },
+    { name: 'Steam', exe: 'steam.exe', bytes: 180 * MB, processes: 3, open: false, kept: false },
+  ],
+};
+
+/** The confirmation box opened in a plain browser shows a shut down being asked. */
+function sampleAsking(): Asking | null {
+  if (!location.hash.startsWith('#confirm')) return null;
+  const stage = new URLSearchParams(location.hash.split('?')[1] ?? '').get('stage') ?? 'ask';
+  const base = {
+    id: 1,
+    title: 'Shut down?',
+    taskName: 'Shut down',
+    kind: 'shutDown',
+    startedBy: stage === 'countdown' ? 'schedule' : 'shortcut',
+    ticks: { cleanUpFirst: true, closeEverythingFirst: true },
+    steps: ['Shut down'],
+    closing: ['Google Chrome', 'Visual Studio Code', 'Microsoft Teams', 'Slack', 'Work VPN'],
+  };
+  const soon = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+  switch (stage) {
+    case 'countdown':
+      return { ...base, stage: 'countdown', endsAt: soon(52) };
+    case 'working':
+      return { ...base, stage: 'working', progress: 'Closing apps…' };
+    case 'stuck':
+      return { ...base, stage: 'stuck', apps: ['Microsoft Word', 'Notepad'] };
+    case 'lastChance':
+      return { ...base, stage: 'lastChance', what: 'Shutting down', endsAt: soon(8) };
+    default:
+      return { ...base, stage: 'ask' };
+  }
+}
+
+function quickItems(): QuickItem[] {
+  const keysFor: Record<string, string> = { shutDown: 'Win+Ctrl+Alt+S', restart: 'Win+Ctrl+Alt+R', closeEverything: 'Win+Ctrl+Alt+Q' };
+  const items: QuickItem[] = POWER.map(([kind, name]) => ({
+    id: `action:${kind}`,
+    label: name,
+    group: 'Power and apps',
+    keys: keysFor[kind] ?? null,
+    detail: null,
+  }));
+  items.push({ id: 'timer', label: 'Shutdown timer', group: 'Power and apps', keys: 'Win+Ctrl+Alt+T', detail: 'shut down later' });
+  for (const task of tasks) {
+    if (task.recipe?.builtin && ['shut-down', 'restart', 'close-everything'].includes(task.recipe.builtin)) continue;
+    items.push({ id: `task:${task.id}`, label: task.name, group: 'Tasks', keys: null, detail: task.enabled ? null : 'off' });
+  }
+  items.push(
+    { id: 'cleanUp', label: 'Clean up now', group: 'Handyman', keys: 'Win+Ctrl+Alt+C', detail: 'run every cleaning task' },
+    pause.how
+      ? { id: 'pause:off', label: 'Turn tasks back on', group: 'Handyman', keys: null, detail: 'resume' }
+      : { id: 'pause:hour', label: 'Pause all tasks for an hour', group: 'Handyman', keys: null, detail: 'stop wait' },
+    { id: 'open', label: 'Open Handyman', group: 'Handyman', keys: null, detail: 'window' },
+  );
+  return items;
+}
+
+function shortcutList(): ShortcutView[] {
+  const own = APP_SHORTCUTS.map(([id, name, usual]) => {
+    const keys = id in appKeys ? appKeys[id] : usual;
+    return { id, name, keys, usual, taskId: null, on: keys !== null, problem: null };
+  });
+  const fromTasks = tasks
+    .filter((task) => task.recipe?.when.some((when) => when.type === 'shortcut'))
+    .map((task) => {
+      const when = task.recipe!.when.find((w) => w.type === 'shortcut') as { type: 'shortcut'; keys: string };
+      return { id: `task:${task.id}`, name: task.name, keys: when.keys, usual: null, taskId: task.id, on: task.enabled, problem: null };
+    });
+  return [...own, ...fromTasks];
+}
 const SHOTS = 'C:\\Users\\you\\OneDrive\\Pictures\\Screenshots';
 
 function samplePlan(task: TaskView): TaskPlan {
@@ -581,6 +713,83 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         return (args.kind === 'cleanProjectFolders' && args.setting === 'roots' ? CODE_FOLDERS : []) as T;
       case 'shortcuts_pause':
         return null;
+      case 'shortcuts_list':
+        return shortcutList();
+      case 'app_shortcut_set':
+        appKeys[args.id as string] = (args.keys as string | null) ?? null;
+        return null;
+      case 'confirm_state':
+        return sampleAsking();
+      case 'confirm_yes':
+      case 'confirm_no':
+      case 'confirm_snooze':
+      case 'confirm_stuck':
+      case 'confirm_cancel':
+        return null;
+      case 'quick_items':
+        return quickItems();
+      case 'quick_run':
+      case 'action_run':
+        return null;
+      case 'power_list':
+        return POWER;
+      case 'timer_get':
+        return timerAt ? { at: timerAt } : null;
+      case 'timer_set': {
+        const at = args.at as string | null;
+        if (at) {
+          const [hours, minutes] = at.split(':').map(Number);
+          const when = new Date();
+          when.setHours(hours, minutes, 0, 0);
+          if (when.getTime() <= Date.now()) when.setDate(when.getDate() + 1);
+          timerAt = when.toISOString();
+        } else {
+          timerAt = new Date(Date.now() + ((args.minutes as number | null) ?? 60) * 60_000).toISOString();
+        }
+        changed();
+        return { at: timerAt };
+      }
+      case 'timer_cancel':
+        timerAt = null;
+        changed();
+        return null;
+      case 'pause_get':
+        return pause;
+      case 'pause_set': {
+        const how = args.how as string;
+        pause =
+          how === 'off'
+            ? { how: null, until: null }
+            : { how: how as PauseView['how'], until: how === 'hour' ? new Date(Date.now() + 3_600_000).toISOString() : null };
+        changed();
+        return pause;
+      }
+      case 'memory_overview':
+        return MEMORY;
+      case 'memory_close': {
+        const now = new Date().toISOString();
+        const count = (args.apps as string[]).length;
+        const run: RunRow = {
+          id: nextRun++,
+          taskId: null,
+          taskName: 'Close apps',
+          startedBy: 'button',
+          startedAt: now,
+          finishedAt: now,
+          outcome: 'done',
+          freedBytes: 0,
+          changedBytes: 0,
+          summary: `Closed ${count} ${count === 1 ? 'app' : 'apps'}`,
+        };
+        runs.unshift(run);
+        setTimeout(changed);
+        return { result: 'recorded', run } satisfies RunResult;
+      }
+      case 'app_lists_get':
+        return appLists;
+      case 'app_lists_set':
+        appLists = args.lists as AppLists;
+        return appLists;
       default:
         throw `The browser stand-in doesn't know "${command}".`;
     }

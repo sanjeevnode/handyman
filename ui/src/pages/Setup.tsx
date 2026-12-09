@@ -15,9 +15,18 @@ import type { TaskView } from '@/lib/types';
 
 /**
  * Ready-made tasks the setup suggests: safe for everyone, or (project folders) only
- * touching things that are made again when needed, in projects left for two weeks.
+ * touching things that are made again when needed, in projects left for two weeks. The
+ * power ones only run on their keyboard shortcut, and ask first.
  */
-const SUGGESTED = ['clear-temp', 'empty-recycle-bin', 'clean-project-folders', 'organise-downloads'];
+const SUGGESTED = [
+  'clear-temp',
+  'empty-recycle-bin',
+  'clean-project-folders',
+  'organise-downloads',
+  'shut-down',
+  'restart',
+  'close-everything',
+];
 
 /**
  * The first-run setup: pick which ready-made tasks Handyman does, and whether it starts
@@ -47,7 +56,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
     setSaving(true);
     setProblem(null);
     try {
-      await api.finishSetup([...picked]);
+      const unpicked = (tasks ?? []).filter((task) => !picked.has(task.id)).map((task) => task.id);
+      await api.finishSetup([...picked], unpicked);
       if (inApp && startWithWindows) await enable().catch(() => undefined);
       onDone();
     } catch (error) {

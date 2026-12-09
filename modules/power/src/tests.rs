@@ -477,6 +477,40 @@ fn a_stopped_run_doesnt_shut_down() {
     assert!(pc.log().is_empty());
 }
 
+/// Cancels at the last moment.
+struct ChangedMyMind;
+
+impl Prompt for ChangedMyMind {
+    fn last_chance(&self, _what: &str) -> bool {
+        false
+    }
+}
+
+#[test]
+fn cancelling_at_the_last_moment_keeps_the_pc_on() {
+    let pc = Arc::new(FakePc::default());
+    let stop = StopFlag::new();
+    let (_, outcomes) = run(
+        &pc,
+        r#"{"type":"restart"}"#,
+        &AppLists::default(),
+        &ChangedMyMind,
+        &stop,
+    );
+    assert!(pc.log().is_empty());
+    assert!(stop.is_stopped());
+    assert!(matches!(&outcomes[0].1, ItemOutcome::Skipped(_)));
+    // Sleep has no last chance: it ends nothing.
+    let (_, outcomes) = run(
+        &pc,
+        r#"{"type":"sleep"}"#,
+        &AppLists::default(),
+        &ChangedMyMind,
+        &StopFlag::new(),
+    );
+    assert_eq!(outcomes[0].1, ItemOutcome::Done { freed: 0 });
+}
+
 #[test]
 fn hibernate_needs_hibernation_turned_on() {
     let off = Power::with_pc(Arc::new(FakePc::default()));
@@ -541,7 +575,8 @@ fn ready_made_tasks_have_their_shortcuts() {
     assert!(keys.iter().all(|keys| keys.contains("Win+Ctrl+Alt+")));
     assert!(made.iter().all(|recipe| recipe.shortcut().is_some()));
     assert_eq!(keys.len(), 3);
-    assert!(made.iter().all(|recipe| !recipe.enabled));
+    // A shortcut only asks, so they start on.
+    assert!(made.iter().all(|recipe| recipe.enabled));
     for recipe in &made {
         for step in &recipe.steps {
             assert_eq!(Power::new().check_step(step), Ok(()));

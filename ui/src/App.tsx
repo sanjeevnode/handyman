@@ -14,6 +14,8 @@ import { Settings } from '@/pages/Settings';
 import { Setup } from '@/pages/Setup';
 import { TaskDetails } from '@/pages/TaskDetails';
 import { Tasks } from '@/pages/Tasks';
+import { ConfirmBox } from '@/windows/ConfirmBox';
+import { Quick, type QuickMode } from '@/windows/QuickMenu';
 
 /** Screens that belong to the core and are always there. */
 const CORE_FIRST: ModulePage[] = [
@@ -79,7 +81,17 @@ function Shell() {
   );
 }
 
+/**
+ * Handyman has three windows on one page: the main window, the confirmation box
+ * (`#confirm`) and the quick menu (`#quick=menu` or `#quick=timer`).
+ */
 export function App() {
+  const hash = location.hash;
+  if (hash.startsWith('#confirm')) return <ConfirmBox />;
+  if (hash.startsWith('#quick')) {
+    const mode: QuickMode = hash.includes('timer') ? 'timer' : 'menu';
+    return <Quick initial={mode} />;
+  }
   return (
     <ModulesProvider>
       <Shell />

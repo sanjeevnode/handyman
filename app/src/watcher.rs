@@ -126,6 +126,10 @@ fn run(app: &AppHandle, sender: &Sender<Message>, receiver: &Receiver<Message>) 
         }
         let now = Instant::now();
         let state = app.state::<AppState>();
+        // While tasks are paused, new files wait: they are sorted once tasks are back on.
+        if crate::pause::is_paused(app) {
+            continue;
+        }
         due.retain(|task, at| {
             if *at > now {
                 return true;

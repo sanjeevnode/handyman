@@ -174,7 +174,8 @@ pub async fn task_run(
         confirmed: confirmed.unwrap_or(false),
         ..RunRequest::new(id, StartedBy::Button)
     };
-    let answer = state.worker.submit(request);
+    let watched = request.confirmed;
+    let answer = state.worker.submit(request, watched);
     tauri::async_runtime::spawn_blocking(move || answer.recv())
         .await
         .map_err(text)?

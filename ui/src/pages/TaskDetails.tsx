@@ -58,7 +58,7 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const { run, starting, notice, dialog } = useRun();
+  const { run, starting, notice } = useRun();
 
   useEffect(() => {
     if (taskId === null) return;
@@ -281,8 +281,6 @@ export function TaskDetails({ taskId }: { taskId: number | null }) {
             : 'The task goes, but what it did stays in Activity.'}
         </Dialog>
       )}
-
-      {dialog}
     </Page>
   );
 }

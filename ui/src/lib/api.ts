@@ -3,7 +3,24 @@ import { listen } from '@tauri-apps/api/event';
 
 import * as browser from '@/lib/browser';
 import { inApp } from '@/lib/tauri';
-import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView, UndoAnswer } from '@/lib/types';
+import type {
+  ActivityRow,
+  AppLists,
+  Asking,
+  Kept,
+  MemoryView,
+  PauseView,
+  QuickItem,
+  Recipe,
+  RunResult,
+  RunRow,
+  ShortcutView,
+  StuckAnswer,
+  TaskPlan,
+  TaskView,
+  Ticks,
+  UndoAnswer,
+} from '@/lib/types';
 
 export type DriveSpace = { drive: string; totalBytes: number; freeBytes: number };
 
@@ -36,11 +53,57 @@ export const api = {
   shortcuts: {
     /** Pauses the keyboard shortcuts while new keys are recorded, or brings them back. */
     pause: (paused: boolean) => call<null>('shortcuts_pause', { paused }),
+    /** Every shortcut: Handyman's own, then each task's. */
+    list: () => call<ShortcutView[]>('shortcuts_list'),
+    /** Changes one of Handyman's own shortcuts; null turns it off. */
+    set: (id: string, keys: string | null) => call<null>('app_shortcut_set', { id, keys }),
+  },
+  /** The confirmation box (app/src/confirm.rs). */
+  confirm: {
+    state: () => call<Asking | null>('confirm_state'),
+    yes: (id: number, ticks: Ticks | null) => call<null>('confirm_yes', { id, ticks }),
+    no: (id: number) => call<null>('confirm_no', { id }),
+    snooze: (id: number) => call<null>('confirm_snooze', { id }),
+    stuck: (answer: StuckAnswer) => call<null>('confirm_stuck', { answer }),
+    cancel: () => call<null>('confirm_cancel'),
+  },
+  /** The quick menu: power actions, tasks and Handyman's own. */
+  quick: {
+    items: () => call<QuickItem[]>('quick_items'),
+    run: (id: string) => call<null>('quick_run', { id }),
+  },
+  /** Power and apps, run on their own: shut down, sleep, close everything and so on. */
+  power: {
+    /** The power actions offered now, as [kind, name]. Empty when the module is off. */
+    list: () => call<[string, string][]>('power_list'),
+    run: (kind: string) => call<null>('action_run', { kind }),
+  },
+  /** The shutdown timer. `set` takes minutes, or a time of day as "21:30"; `at` comes back as RFC 3339. */
+  timer: {
+    get: () => call<{ at: string } | null>('timer_get'),
+    set: (when: { minutes: number } | { at: string }) =>
+      call<{ at: string }>('timer_set', { minutes: 'minutes' in when ? when.minutes : null, at: 'at' in when ? when.at : null }),
+    cancel: () => call<null>('timer_cancel'),
+  },
+  /** Pause all tasks. */
+  pause: {
+    get: () => call<PauseView>('pause_get'),
+    set: (how: 'hour' | 'restart' | 'turnedOn' | 'off') => call<PauseView>('pause_set', { how }),
+  },
+  /** Free up memory. */
+  memory: {
+    overview: () => call<MemoryView>('memory_overview'),
+    close: (apps: string[]) => call<RunResult>('memory_close', { apps }),
+  },
+  /** Close everything's never-close and also-close lists. */
+  appLists: {
+    get: () => call<AppLists>('app_lists_get'),
+    set: (lists: AppLists) => call<AppLists>('app_lists_set', { lists }),
   },
   /** Whether the first-run setup is done. */
   setupDone: () => call<boolean>('setup_state'),
-  /** Finishes the first-run setup, turning on the tasks picked. */
-  finishSetup: (turnOn: number[]) => call<null>('setup_finish', { turnOn }),
+  /** Finishes the first-run setup, turning on the tasks picked and off the others. */
+  finishSetup: (turnOn: number[], turnOff: number[] = []) => call<null>('setup_finish', { turnOn, turnOff }),
   /** The size and free space of the drive Windows is on. Null if it can't be read. */
   driveSpace: () => call<DriveSpace | null>('drive_space'),
   neverTouch: {
@@ -54,6 +117,16 @@ export const api = {
 export function onRunsChanged(callback: () => void): () => void {
   if (!inApp) return browser.subscribe(callback);
   const stop = listen('runs-changed', () => callback());
+  return () => void stop.then((unlisten) => unlisten());
+}
+
+/**
+ * Calls `callback` when the background part says something changed: `confirm-changed`,
+ * `timer-changed`, `pause-changed` or `quick-mode` (with the mode). Returns a function that stops it.
+ */
+export function onEvent<T = null>(name: string, callback: (payload: T) => void): () => void {
+  if (!inApp) return browser.subscribe(() => callback(null as T));
+  const stop = listen<T>(name, (event) => callback(event.payload));
   return () => void stop.then((unlisten) => unlisten());
 }
 

@@ -1428,6 +1428,8 @@ name = "handyman"
 version = "0.2.0"
 dependencies = [
  "handyman-engine",
+ "handyman-mod-power",
+ "handyman-mod-shortcuts",
  "handyman-module",
  "handyman-modules",
  "handyman-ops",
@@ -1439,6 +1441,7 @@ dependencies = [
  "jiff 1.1.1",
  "notify",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",

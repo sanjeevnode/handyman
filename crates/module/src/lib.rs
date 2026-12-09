@@ -113,7 +113,8 @@ pub trait Module: Send + Sync {
     fn actions(&self) -> &'static [ActionInfo];
 
     /// The ready-made tasks this module offers, made with [`Recipe::ready_made`]. Each is
-    /// made once, the first time Handyman starts with this module, and starts off.
+    /// made once, the first time Handyman starts with this module, and starts off, unless
+    /// it can only ask first (a shortcut that opens the confirmation box).
     fn ready_made(&self) -> Vec<Recipe> {
         Vec::new()
     }

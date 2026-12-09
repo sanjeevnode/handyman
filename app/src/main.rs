@@ -8,11 +8,16 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod actions;
 mod clock;
 mod commands;
+mod confirm;
 mod machine;
+mod memory;
+mod pause;
 mod shortcuts;
 mod tasks;
+mod timer;
 mod tray;
 mod watcher;
 mod worker;
@@ -51,6 +56,12 @@ pub struct AppState {
     pub shortcuts: shortcuts::Shortcuts,
     /// The folders watched for new files.
     pub watch: watcher::Watch,
+    /// What the confirmation box is asking, if anything.
+    pub confirm: confirm::Confirm,
+    /// The shutdown timer.
+    pub timer: timer::Timer,
+    /// Pause all tasks.
+    pub pause: pause::Pause,
 }
 
 /// Brings the keyboard shortcuts and watched folders in step with the tasks, after
@@ -58,6 +69,7 @@ pub struct AppState {
 pub fn tasks_changed(app: &AppHandle) {
     shortcuts::sync(app);
     watcher::sync(app);
+    tray::refresh(app);
 }
 
 fn main() {
@@ -86,7 +98,9 @@ fn main() {
             // Ready-made tasks from modules this copy hasn't met before. They start off.
             make_ready_made_tasks(&store, &modules, Timestamp::now())?;
             let started_by_windows = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
-            let at_startup = if started_by_windows {
+            // A pause saved before ("for an hour", "until turned back on") still holds.
+            let paused = handyman_engine::paused(&store, Timestamp::now())?.is_some();
+            let at_startup = if started_by_windows && !paused {
                 startup_tasks(&store)?
             } else {
                 Vec::new()
@@ -98,6 +112,9 @@ fn main() {
                 worker: Worker::start(app.handle().clone()),
                 shortcuts: shortcuts::Shortcuts::default(),
                 watch: watcher::Watch::new(),
+                confirm: confirm::Confirm::default(),
+                timer: timer::Timer::default(),
+                pause: pause::Pause::default(),
             });
             shortcuts::sync(app.handle());
             watcher::Watch::start(app.handle());
@@ -139,6 +156,27 @@ fn main() {
             tasks::run_activity,
             tasks::activity_totals,
             shortcuts::shortcuts_pause,
+            shortcuts::shortcuts_list,
+            shortcuts::app_shortcut_set,
+            commands::app_lists_get,
+            commands::app_lists_set,
+            confirm::confirm_state,
+            confirm::confirm_yes,
+            confirm::confirm_no,
+            confirm::confirm_snooze,
+            confirm::confirm_stuck,
+            confirm::confirm_cancel,
+            actions::quick_items,
+            actions::quick_run,
+            actions::action_run,
+            actions::power_list,
+            timer::timer_get,
+            timer::timer_set,
+            timer::timer_cancel,
+            pause::pause_get,
+            pause::pause_set,
+            memory::memory_overview,
+            memory::memory_close,
         ])
         .build(tauri::generate_context!())
         .expect("Handyman could not start");

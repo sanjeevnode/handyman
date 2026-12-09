@@ -134,3 +134,53 @@ export type RunResult =
   | { result: 'needsConfirm'; plan: TaskPlan }
   /** A new file started it and there was nothing to do yet. Never the answer to a button. */
   | { result: 'quiet' };
+
+/** The two ticks for shut down, restart and sign out. */
+export type Ticks = { cleanUpFirst: boolean; closeEverythingFirst: boolean };
+
+/** Where the confirmation box is. Times are RFC 3339. */
+export type ConfirmStage =
+  | { stage: 'ask' }
+  /** Counting down to `endsAt`; none while it waits because the PC is in use. */
+  | { stage: 'countdown'; endsAt: string | null }
+  | { stage: 'working'; progress: string }
+  /** Apps that didn't close, by name. */
+  | { stage: 'stuck'; apps: string[] }
+  | { stage: 'lastChance'; what: string; endsAt: string };
+
+/** What the confirmation box shows (app/src/confirm.rs). */
+export type Asking = {
+  id: number;
+  title: string;
+  taskName: string;
+  kind: string;
+  startedBy: string;
+  ticks: Ticks | null;
+  steps: string[];
+  closing: string[];
+} & ConfirmStage;
+
+export type StuckAnswer = 'wait' | 'forceClose' | 'cancel' | 'leave';
+
+/** One line of the quick menu. */
+export type QuickItem = { id: string; label: string; group: string; keys: string | null; detail: string | null };
+
+/** Whether tasks are paused: for an hour, until restart, or until turned back on. */
+export type PauseView = { how: 'hour' | 'restart' | 'turnedOn' | null; until: string | null };
+
+/** A keyboard shortcut as Settings lists it. App shortcuts have `usual`; task ones `taskId`. */
+export type ShortcutView = {
+  id: string;
+  name: string;
+  keys: string | null;
+  usual: string | null;
+  taskId: number | null;
+  on: boolean;
+  problem: string | null;
+};
+
+/** What Close everything never closes, and what else it closes. Program names, lowercase. */
+export type AppLists = { neverClose: string[]; alsoClose: string[] };
+
+export type MemoryApp = { name: string; exe: string; bytes: number; processes: number; open: boolean; kept: boolean };
+export type MemoryView = { total: number; used: number; apps: MemoryApp[] };

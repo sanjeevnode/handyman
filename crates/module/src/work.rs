@@ -104,6 +104,14 @@ pub trait Prompt: Send + Sync {
         let _ = apps;
         Stuck::Leave
     }
+
+    /// The last moment to cancel before the PC shuts down, restarts or signs out, such as
+    /// "Shutting down in 10 seconds". Blocks until the time is up. False if the user
+    /// cancelled.
+    fn last_chance(&self, what: &str) -> bool {
+        let _ = what;
+        true
+    }
 }
 
 /// Nobody is watching: no progress, and apps that won't close are left open.

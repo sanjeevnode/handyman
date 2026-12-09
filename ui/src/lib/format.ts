@@ -108,6 +108,11 @@ export function whenText(triggers: Trigger[], conditions: Condition[]): string {
 
 const dayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
 const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+/** A time of day as the rest of Handyman writes it: "21:30". */
+export function clockTime(text: string): string {
+  return timeFormat.format(new Date(text));
+}
 const weekdayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 
 function startOfDay(date: Date): number {

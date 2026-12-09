@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "small-windows",
+  "description": "What the confirmation box and the quick menu are allowed to do: hear events, be dragged, and hide.",
+  "windows": ["confirm", "quick"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-hide",
+    "core:window:allow-close"
+  ]
+}

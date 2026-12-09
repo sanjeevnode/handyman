@@ -10,6 +10,7 @@
 mod conditions;
 mod due;
 mod plan;
+mod prefs;
 mod run;
 mod saved;
 mod undo;
@@ -25,6 +26,9 @@ pub use conditions::{Machine, unmet_condition};
 pub use due::{DueTask, due_tasks, startup_tasks};
 pub use handyman_module::StopFlag;
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
+pub use prefs::{
+    Paused, app_shortcuts, last_settings, paused, set_app_shortcut, set_last_settings, set_paused, tasks_only_using,
+};
 pub use run::{ACTION, RunRequest, RunResult, Runner};
 pub use saved::{
     NewFileTask, ShortcutTask, add_never_touch, app_lists, finish_setup, make_ready_made_tasks, module_is_on,
@@ -47,6 +51,8 @@ pub enum StartedBy {
     NewFile,
     /// A keyboard shortcut.
     Shortcut,
+    /// The shutdown timer ran out.
+    Timer,
 }
 
 impl StartedBy {
@@ -57,6 +63,7 @@ impl StartedBy {
             StartedBy::Schedule => "schedule",
             StartedBy::NewFile => "newFile",
             StartedBy::Shortcut => "shortcut",
+            StartedBy::Timer => "timer",
         }
     }
 
@@ -74,6 +81,8 @@ pub enum EngineError {
     NoTask(i64),
     #[error("Run {0} wasn't saved in the activity log.")]
     NoRun(i64),
+    #[error("Those keys can't be used: {0}")]
+    Keys(String),
     #[error("The task can't be read: {0}.")]
     Recipe(#[from] RecipeError),
     /// A task being saved isn't complete, such as a weekly schedule with no days.

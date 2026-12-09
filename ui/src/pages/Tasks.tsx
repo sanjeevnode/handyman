@@ -2,6 +2,7 @@ import { LoaderCircle, Play, Plus, Square, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Group, Page, PageHeader, Row } from '@/components/Layout';
+import { PauseBanner, PauseMenu, usePause } from '@/components/Pause';
 import { RunStatusIcon } from '@/components/RunStatus';
 import { RunsLine } from '@/components/RunsLine';
 import { Button } from '@/components/ui/button';
@@ -36,7 +37,8 @@ export function Tasks() {
     return onRunsChanged(load);
   }, [load]);
 
-  const { run, starting, notice, dialog } = useRun(load);
+  const { run, starting, notice } = useRun(load);
+  const paused = usePause();
 
   async function setEnabled(task: TaskView, enabled: boolean) {
     setTasks((list) => list?.map((t) => (t.id === task.id ? { ...t, enabled } : t)) ?? null);
@@ -70,13 +72,18 @@ export function Tasks() {
         title="Tasks"
         description="Chores Handyman does in the background, even with this window closed. Each one ends with a notification."
         actions={
-          <Button variant="main" onClick={() => go({ page: 'task', taskId: null })}>
-            <Plus /> New task
-          </Button>
+          <>
+            {paused.pause && !paused.pause.how && <PauseMenu onPause={paused.set} />}
+            <Button variant="main" onClick={() => go({ page: 'task', taskId: null })}>
+              <Plus /> New task
+            </Button>
+          </>
         }
       />
 
+      <PauseBanner pause={paused.pause} onResume={() => paused.set('off')} />
       {problem && <p className="m-0 text-danger-text">{problem}</p>}
+      {paused.problem && <p className="m-0 text-danger-text">{paused.problem}</p>}
       {tasks === null && !problem && <p className="m-0 text-muted">Loading…</p>}
 
       {ready.length > 0 && (
@@ -99,8 +106,6 @@ export function Tasks() {
           )}
         </Group>
       )}
-
-      {dialog}
     </Page>
   );
 }

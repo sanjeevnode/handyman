@@ -14,7 +14,7 @@ use handyman_tasks::{Recipe, Step, Trigger};
 use serde::Deserialize;
 use serde_json::json;
 
-pub use close::{Everything, names};
+pub use close::{Everything, names, never_closed};
 pub use pc::{OpenApp, Pc, PowerOff as Off, Program, ThisPc};
 
 pub struct Power {
@@ -115,11 +115,14 @@ impl Module for Power {
         ACTIONS
     }
 
+    /// These start on: a shortcut only opens the confirmation box, so nothing happens
+    /// without a yes.
     fn ready_made(&self) -> Vec<Recipe> {
         READY_MADE
             .iter()
-            .map(|&(id, name, kind, keys)| {
-                Recipe::ready_made(id, name, Trigger::Shortcut { keys: keys.into() }, Step::new(kind))
+            .map(|&(id, name, kind, keys)| Recipe {
+                enabled: true,
+                ..Recipe::ready_made(id, name, Trigger::Shortcut { keys: keys.into() }, Step::new(kind))
             })
             .collect()
     }
@@ -215,6 +218,13 @@ impl Module for Power {
             return close::act(pc, items, cx, report);
         }
         if items.is_empty() || cx.stop.is_stopped() {
+            return Ok(());
+        }
+        // Apps closed and files cleaned: one last moment to change your mind.
+        let ends_session = matches!(step.kind.as_str(), "shutDown" | "restart" | "signOut");
+        if ends_session && !cx.prompt.last_chance(items[0].detail.as_deref().unwrap_or("Shut down")) {
+            report(0, ItemOutcome::Skipped("You cancelled it.".into()));
+            cx.stop.stop();
             return Ok(());
         }
         let (done, words) = match step.kind.as_str() {

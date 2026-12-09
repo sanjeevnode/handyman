@@ -16,6 +16,8 @@ handyman-engine.workspace = true
 handyman-module.workspace = true
 handyman-ops.workspace = true
 handyman-modules.workspace = true
+handyman-mod-power.workspace = true
+handyman-mod-shortcuts.workspace = true
 handyman-safety.workspace = true
 handyman-scheduler.workspace = true
 handyman-store.workspace = true
@@ -24,6 +26,7 @@ handyman-win.workspace = true
 jiff.workspace = true
 notify = { version = "8", default-features = false }
 serde.workspace = true
+serde_json.workspace = true
 tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7"
 tauri-plugin-global-shortcut = "2"

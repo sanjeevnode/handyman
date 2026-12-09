@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 
 use handyman_engine::{
-    add_never_touch, finish_setup, lock, module_is_on, never_touch_list as saved_never_touch, remove_never_touch,
-    set_module_on as save_module_on, set_task_enabled, setup_done,
+    add_never_touch, app_lists, finish_setup, lock, module_is_on, never_touch_list as saved_never_touch,
+    remove_never_touch, set_app_lists, set_module_on as save_module_on, set_task_enabled, setup_done,
 };
+use handyman_module::AppLists;
 use handyman_store::Timestamp;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -41,13 +42,22 @@ pub fn setup_state(state: State<'_, AppState>) -> Result<bool, String> {
     setup_done(&lock(&state.store)).map_err(|err| err.to_string())
 }
 
-/// Finishes the first-run setup: turns on the ready-made tasks the user picked.
+/// Finishes the first-run setup: turns on the ready-made tasks the user picked, and off
+/// the ones they didn't.
 #[tauri::command]
-pub fn setup_finish(app: AppHandle, state: State<'_, AppState>, turn_on: Vec<i64>) -> Result<(), String> {
+pub fn setup_finish(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    turn_on: Vec<i64>,
+    turn_off: Option<Vec<i64>>,
+) -> Result<(), String> {
     {
         let store = lock(&state.store);
         for id in turn_on {
             set_task_enabled(&store, id, true, Timestamp::now()).map_err(|err| err.to_string())?;
+        }
+        for id in turn_off.unwrap_or_default() {
+            set_task_enabled(&store, id, false, Timestamp::now()).map_err(|err| err.to_string())?;
         }
         finish_setup(&store).map_err(|err| err.to_string())?;
     }
@@ -139,4 +149,16 @@ pub fn never_touch_add(state: State<'_, AppState>, path: PathBuf) -> Result<Vec<
 #[tauri::command]
 pub fn never_touch_remove(state: State<'_, AppState>, path: PathBuf) -> Result<Vec<PathBuf>, String> {
     remove_never_touch(&lock(&state.store), &path).map_err(|err| err.to_string())
+}
+
+/// The never-close and also-close lists for Close everything.
+#[tauri::command]
+pub fn app_lists_get(state: State<'_, AppState>) -> Result<AppLists, String> {
+    app_lists(&lock(&state.store)).map_err(|err| err.to_string())
+}
+
+/// Saves the app lists, tidied. Returns them as saved.
+#[tauri::command]
+pub fn app_lists_set(state: State<'_, AppState>, lists: AppLists) -> Result<AppLists, String> {
+    set_app_lists(&lock(&state.store), &lists).map_err(|err| err.to_string())
 }
