@@ -1,5 +1,5 @@
-//! The Handyman app: the background part (tray, and later the scheduler and shortcuts)
-//! and the window.
+//! The Handyman app: the background part (tray, clock and task worker, and later the
+//! shortcuts) and the window.
 //!
 //! The window is created when opened and destroyed when closed, so Handyman uses very
 //! little memory while it sits in the tray. Closing the window never quits: only Quit in
@@ -8,15 +8,21 @@
 // No console window in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clock;
 mod commands;
-mod modules;
+mod machine;
+mod tasks;
 mod tray;
+mod worker;
 
 use std::sync::Mutex;
 
+use handyman_engine::{RunRequest, startup_tasks};
 use handyman_module::Registry;
-use handyman_store::Store;
+use handyman_store::{Store, Timestamp};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder};
+
+use crate::worker::Worker;
 
 /// The main window's label, as set in `tauri.conf.json`.
 const MAIN_WINDOW: &str = "main";
@@ -29,6 +35,8 @@ pub struct AppState {
     pub store: Mutex<Store>,
     /// Every module in this build. Which are on is kept in the database.
     pub modules: Registry,
+    /// Runs tasks, one at a time.
+    pub worker: Worker,
 }
 
 fn main() {
@@ -38,6 +46,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             let _ = open_main_window(app);
         }))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![STARTED_BY_WINDOWS]),
@@ -46,15 +55,29 @@ fn main() {
             let data_folder = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_folder)?;
             let store = Store::open(&data_folder.join("handyman.db"))?;
+            // Runs cut short when Handyman last closed or crashed.
+            store.close_unfinished_runs(Timestamp::now())?;
+            let started_by_windows = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
+            let at_startup = if started_by_windows {
+                startup_tasks(&store)?
+            } else {
+                Vec::new()
+            };
+
             app.manage(AppState {
                 store: Mutex::new(store),
                 modules: handyman_modules::registry(),
+                worker: Worker::start(app.handle().clone()),
             });
+            let state = app.state::<AppState>();
+            for task in at_startup {
+                state.worker.queue(RunRequest::new(task.task_id, task.started_by));
+            }
+            clock::start(app.handle().clone());
 
             tray::create(app.handle())?;
 
-            let quiet_start = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
-            if !quiet_start {
+            if !started_by_windows {
                 open_main_window(app.handle())?;
             }
             Ok(())
@@ -62,7 +85,19 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::modules_list,
-            commands::set_module_on
+            commands::set_module_on,
+            tasks::tasks_list,
+            tasks::task_get,
+            tasks::task_save,
+            tasks::task_delete,
+            tasks::task_set_enabled,
+            tasks::task_run,
+            tasks::task_preview,
+            tasks::task_waiting_preview,
+            tasks::task_stop,
+            tasks::runs_list,
+            tasks::run_activity,
+            tasks::activity_totals,
         ])
         .build(tauri::generate_context!())
         .expect("Handyman could not start");

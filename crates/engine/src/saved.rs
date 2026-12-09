@@ -50,7 +50,7 @@ pub fn save_task(
     recipe: &Recipe,
     now: Timestamp,
 ) -> Result<TaskRow> {
-    recipe.check()?;
+    recipe.check().map_err(EngineError::Invalid)?;
     registry.check_recipe(recipe, |_| true)?;
     let json = recipe.to_json()?;
     let id = match id {
@@ -111,6 +111,16 @@ mod tests {
             save_task(&store, &registry, None, &recipe, now()),
             Err(EngineError::Step(_))
         ));
+    }
+
+    #[test]
+    fn an_incomplete_task_says_what_to_fix() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.name = "  ".into();
+        let error = save_task(&store, &registry, None, &recipe, now()).unwrap_err();
+        assert!(error.to_string().starts_with("Check the task: "), "{error}");
     }
 
     #[test]

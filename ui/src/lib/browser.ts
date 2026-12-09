@@ -1,0 +1,285 @@
+/*
+ * A stand-in for the background part, used only when the screens are opened in a plain
+ * browser with `npm run ui:dev`. It keeps a few sample tasks in memory so every screen can
+ * be looked at and worked on without building the app. Nothing here runs in Handyman.
+ */
+import type { ModuleState } from '@/lib/modules';
+import type { ActivityRow, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
+
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString().replace(/\.\d+Z$/, 'Z');
+
+export const MODULES: ModuleState[] = [
+  {
+    id: 'cleaning',
+    name: 'Cleaning',
+    summary: 'Clears Temp folders, old screenshots and old Downloads, and empties the Recycle Bin.',
+    phase: 2,
+    on: true,
+    actions: [
+      { kind: 'clearTemp', name: 'Clear Temp folder', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'clearWindowsTemp', name: 'Clear Windows Temp folder', release: 'v1.1', guard: 'preview', needsAdmin: true },
+      { kind: 'emptyRecycleBin', name: 'Empty Recycle Bin', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'clearOldScreenshots', name: 'Clear old screenshots', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'clearOldDownloads', name: 'Clear old Downloads', release: 'v1', guard: 'preview', needsAdmin: false },
+    ],
+  },
+  {
+    id: 'dev-cleaning',
+    name: 'Developer cleaning',
+    summary: "Deletes build folders in projects you haven't touched for a while, and clears developer caches.",
+    phase: 3,
+    on: true,
+    actions: [
+      { kind: 'cleanProjectFolders', name: 'Clean project build folders', release: 'v1', guard: 'preview', needsAdmin: false },
+      { kind: 'gradleCleanup', name: 'Gradle cleanup', release: 'v1.1', guard: 'preview', needsAdmin: false },
+      { kind: 'clearPackageCaches', name: 'Clear package manager caches', release: 'v1.1', guard: 'preview', needsAdmin: false },
+    ],
+  },
+  {
+    id: 'organising',
+    name: 'Organising',
+    summary: 'Sorts new files into folders by type, and can undo every move.',
+    phase: 4,
+    on: true,
+    actions: [{ kind: 'organiseDownloads', name: 'Organise Downloads', release: 'v1', guard: 'preview', needsAdmin: false }],
+  },
+  {
+    id: 'power',
+    name: 'Power and apps',
+    summary: 'Shut down, restart, close everything (VPNs last), a shutdown timer and free up memory.',
+    phase: 5,
+    on: true,
+    actions: [
+      { kind: 'shutDown', name: 'Shut down', release: 'v1', guard: 'confirm', needsAdmin: false },
+      { kind: 'restart', name: 'Restart', release: 'v1', guard: 'confirm', needsAdmin: false },
+      { kind: 'signOut', name: 'Sign out', release: 'v1', guard: 'confirm', needsAdmin: false },
+      { kind: 'sleep', name: 'Sleep', release: 'v1', guard: 'none', needsAdmin: false },
+      { kind: 'hibernate', name: 'Hibernate', release: 'v1', guard: 'none', needsAdmin: false },
+      { kind: 'lock', name: 'Lock', release: 'v1', guard: 'none', needsAdmin: false },
+      { kind: 'closeEverything', name: 'Close everything', release: 'v1', guard: 'confirm', needsAdmin: false },
+      { kind: 'shutdownTimer', name: 'Shutdown timer', release: 'v1', guard: 'confirm', needsAdmin: false },
+      { kind: 'closeApps', name: 'Close apps', release: 'v1', guard: 'confirm', needsAdmin: false },
+    ],
+  },
+  { id: 'shortcuts', name: 'Keyboard shortcuts', summary: 'Global shortcuts.', phase: 5, on: true, actions: [] },
+  { id: 'ssh', name: 'SSH', summary: 'SSH keys and the agent.', phase: 6, on: true, actions: [] },
+  {
+    id: 'custom',
+    name: 'Custom tasks',
+    summary: 'Build your own task from When, If and Do, including running a command or program.',
+    phase: 7,
+    on: true,
+    actions: [{ kind: 'runCommand', name: 'Run a command', release: 'v1', guard: 'none', needsAdmin: false }],
+  },
+];
+
+const recipes: Recipe[] = [
+  {
+    format: 1,
+    name: 'Clear Temp folder',
+    enabled: true,
+    when: [{ type: 'startup' }],
+    if: [],
+    do: [{ type: 'clearTemp', olderThanDays: 2 }],
+  },
+  {
+    format: 1,
+    name: 'Clean project build folders',
+    enabled: true,
+    when: [{ type: 'schedule', repeat: 'weekly', days: ['sun'], time: '21:00', catchUp: true }],
+    if: [{ type: 'pluggedIn' }, { type: 'projectNotChangedFor', days: 14 }],
+    do: [{ type: 'cleanProjectFolders', roots: ['D:\\Projects', 'D:\\Work'], projectTypes: ['node', 'flutter', 'rust'] }],
+  },
+  {
+    format: 1,
+    name: 'Shut down at night',
+    enabled: false,
+    when: [{ type: 'schedule', repeat: 'weekly', days: ['mon', 'tue', 'wed', 'thu', 'fri'], time: '23:30', catchUp: false }],
+    if: [],
+    do: [{ type: 'shutDown', cleanUpFirst: true, closeEverythingFirst: true }],
+  },
+];
+
+let nextId = 1;
+const tasks: TaskView[] = recipes.map((recipe) => ({
+  id: nextId++,
+  name: recipe.name,
+  enabled: recipe.enabled,
+  recipe,
+  problem: null,
+  previewApproved: recipe.name === 'Clear Temp folder',
+  lastRun: null,
+  nextRun: null,
+  busy: false,
+  createdAt: hoursAgo(400),
+  updatedAt: hoursAgo(400),
+}));
+
+let nextRun = 1;
+const runs: RunRow[] = [];
+const activity: ActivityRow[] = [];
+
+function record(task: TaskView, run: Omit<RunRow, 'id' | 'taskId' | 'taskName'>, lines: Omit<ActivityRow, 'id' | 'runId'>[] = []) {
+  const row: RunRow = { id: nextRun++, taskId: task.id, taskName: task.name, ...run };
+  runs.unshift(row);
+  lines.forEach((line, i) => activity.push({ id: activity.length + i + 1, runId: row.id, ...line }));
+  task.lastRun = row;
+  return row;
+}
+
+record(
+  tasks[1],
+  { startedBy: 'schedule', startedAt: hoursAgo(60), finishedAt: hoursAgo(60), outcome: 'done', freedBytes: 4.1 * GB, summary: 'Deleted 9 items, 2 skipped' },
+  [
+    { at: hoursAgo(60), kind: 'skipped', path: 'D:\\Projects\\shop-app\\node_modules', detail: 'In use by Visual Studio Code', bytes: null },
+    { at: hoursAgo(60), kind: 'deleted', path: 'D:\\Work\\billing-api\\target', detail: null, bytes: 1.18 * GB },
+    { at: hoursAgo(60), kind: 'deleted', path: 'D:\\Projects\\habit-flutter\\build', detail: null, bytes: 0.94 * GB },
+  ],
+);
+record(tasks[0], { startedBy: 'startup', startedAt: hoursAgo(5), finishedAt: hoursAgo(5), outcome: 'done', freedBytes: 640 * MB, summary: 'Deleted 1,204 items, 3 skipped' }, [
+  { at: hoursAgo(5), kind: 'deleted', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\setup-4471', detail: null, bytes: 412 * MB },
+  { at: hoursAgo(5), kind: 'skipped', path: 'C:\\Users\\you\\AppData\\Local\\Temp\\chrome_drag', detail: 'In use by Google Chrome', bytes: null },
+]);
+record(tasks[1], { startedBy: 'schedule', startedAt: hoursAgo(2), finishedAt: hoursAgo(2), outcome: 'skipped', freedBytes: 0, summary: "The PC was on battery. This task only runs when it's plugged in." });
+
+const listeners = new Set<() => void>();
+export function subscribe(callback: () => void) {
+  listeners.add(callback);
+  return () => void listeners.delete(callback);
+}
+const changed = () => listeners.forEach((callback) => callback());
+
+function samplePlan(task: TaskView): TaskPlan {
+  const step = task.recipe!.do[0];
+  const action = MODULES.flatMap((m) => m.actions).find((a) => a.kind === step.type);
+  const folders: [string, string, number, number][] = [
+    ['D:\\Projects\\shop-app', 'node_modules', 1.42, 41],
+    ['D:\\Work\\billing-api', 'target', 1.18, 30],
+    ['D:\\Projects\\habit-flutter', 'build', 0.94, 22],
+    ['D:\\Work\\admin-portal', 'node_modules', 0.72, 19],
+    ['D:\\Projects\\shop-app\\android', '.gradle', 0.68, 41],
+    ['D:\\Projects\\old-site', 'node_modules', 0.38, 210],
+    ['D:\\Projects\\habit-flutter', '.dart_tool', 0.31, 22],
+    ['D:\\Work\\reports', 'build', 0.27, 16],
+  ];
+  return {
+    taskId: task.id,
+    taskName: task.name,
+    madeAt: new Date().toISOString(),
+    steps: [
+      {
+        step,
+        name: action?.name ?? step.type,
+        guard: action?.guard ?? 'preview',
+        items: folders.map(([folder, group, gb, days]) => ({
+          change: 'deleteForever',
+          path: `${folder}\\${group}`,
+          to: null,
+          group,
+          bytes: Math.round(gb * GB),
+          modified: hoursAgo(days * 24),
+          detail: null,
+        })),
+        skipped: [
+          { path: 'D:\\Projects\\shop-app\\node_modules\\.cache', why: 'In use by Visual Studio Code' },
+          { path: 'D:\\Work\\legacy\\bin', why: 'Has a .handyman-keep file' },
+        ],
+      },
+    ],
+  };
+}
+
+const previews = new Map<number, TaskPlan>();
+const find = (id: number) => {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) throw 'That task no longer exists.';
+  return task;
+};
+
+export async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const id = args.id as number;
+  const answer = ((): unknown => {
+    switch (command) {
+      case 'tasks_list':
+        return [...tasks].sort((a, b) => a.name.localeCompare(b.name));
+      case 'task_get':
+        return find(id);
+      case 'task_save': {
+        const recipe = args.recipe as Recipe;
+        if (!recipe.name.trim()) throw 'Give the task a name.';
+        if (id) {
+          const task = find(id);
+          Object.assign(task, { name: recipe.name, enabled: recipe.enabled, recipe, updatedAt: new Date().toISOString() });
+          return task;
+        }
+        const task: TaskView = {
+          id: nextId++,
+          name: recipe.name,
+          enabled: recipe.enabled,
+          recipe,
+          problem: null,
+          previewApproved: false,
+          lastRun: null,
+          nextRun: null,
+          busy: false,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        tasks.push(task);
+        return task;
+      }
+      case 'task_delete':
+        tasks.splice(tasks.indexOf(find(id)), 1);
+        return null;
+      case 'task_set_enabled':
+        return Object.assign(find(id), { enabled: args.enabled as boolean });
+      case 'task_preview': {
+        const plan = samplePlan(find(id));
+        previews.set(id, plan);
+        return plan;
+      }
+      case 'task_waiting_preview':
+        return previews.get(id) ?? null;
+      case 'task_run': {
+        const task = find(id);
+        const plan = previews.get(id) ?? samplePlan(task);
+        const approve = args.approve as { keep: string[] } | null;
+        if (plan.steps.some((s) => s.guard === 'confirm') && !args.confirmed) {
+          return { result: 'needsConfirm', plan } satisfies RunResult;
+        }
+        if (!approve && !task.previewApproved && plan.steps.some((s) => s.guard === 'preview')) {
+          previews.set(id, plan);
+          return { result: 'needsPreview', plan, run: null } satisfies RunResult;
+        }
+        const items = plan.steps.flatMap((s) => s.items).filter((item) => !approve?.keep.includes(item.path ?? ''));
+        const freed = items.reduce((sum, item) => sum + item.bytes, 0);
+        task.previewApproved = true;
+        previews.delete(id);
+        const now = new Date().toISOString();
+        const run = record(
+          task,
+          { startedBy: 'button', startedAt: now, finishedAt: now, outcome: 'done', freedBytes: freed, summary: `Deleted ${items.length} items` },
+          items.map((item) => ({ at: now, kind: 'deleted', path: item.path, detail: null, bytes: item.bytes })),
+        );
+        setTimeout(changed);
+        return { result: 'recorded', run } satisfies RunResult;
+      }
+      case 'task_stop':
+        return false;
+      case 'runs_list': {
+        const before = args.before as number | null;
+        return runs.filter((r) => before === null || r.id < before).slice(0, (args.limit as number | null) ?? 50);
+      }
+      case 'run_activity':
+        return activity.filter((line) => line.runId === id);
+      case 'activity_totals':
+        return { freedThisMonth: runs.reduce((sum, r) => sum + r.freedBytes, 0) };
+      default:
+        throw `The browser stand-in doesn't know "${command}".`;
+    }
+  })();
+  return structuredClone(answer) as T;
+}

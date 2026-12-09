@@ -56,7 +56,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-You can also work on the screens in a normal browser with `npm run ui:dev` (http://localhost:1420). Things that need the app, like Start with Windows, are turned off there.
+You can also work on the screens in a normal browser with `npm run ui:dev` (http://localhost:1420). There they talk to a stand-in with a few sample tasks (`ui/src/lib/browser.ts`), and things that need the app, like Start with Windows, are turned off.
 
 ## How the code is laid out
 
@@ -64,9 +64,10 @@ Handyman is built from **modules**. Each feature area is one module, and every m
 
 ```
 crates/          the shared core, always on
-  module/        the contract every module fills in, and the registry
+  module/        the contract every module fills in (check, plan, act), and the registry
   tasks/         When → If → Do recipes (steps name an action a module owns)
-  scheduler/     triggers and catching up on missed runs        (phase 1)
+  engine/        runs tasks: conditions, plan, preview, act, activity log
+  scheduler/     when schedules are due, and catching up on missed runs
   ops/           delete, move, Recycle Bin, close apps, power   (phase 2)
   safety/        never-touch folders and the big-change check   (phase 2)
   scan/          folder scanning, project detection, sizes      (phase 3)
@@ -88,11 +89,15 @@ ui/              the React interface
 
 ### Adding a module
 
-1. Make `modules/<id>/` with a crate that implements `handyman_module::Module`: its name card, its actions, and a check for each action's settings, with tests.
+1. Make `modules/<id>/` with a crate that implements `handyman_module::Module`: its name card, its actions, a check for each action's settings, and `plan` (look, change nothing) and `act` (change what the plan lists, item by item), with tests.
 2. Add it to the workspace dependencies in `Cargo.toml` and one line in `modules/all/src/lib.rs`. The tests there make sure no two modules claim the same action.
-3. Make `ui/src/modules/<id>/index.ts` with its screens (or none), and add it to `ui/src/modules/index.ts`.
+3. Make `ui/src/modules/<id>/index.ts` with its screens (or none) and how the task editor shows each action (its settings fields and a plain-words phrase), and add it to `ui/src/modules/index.ts`.
 
-That's all. The core, the side menu and Settings pick it up from the lists.
+That's all. The core, the side menu, the task editor and Settings pick it up from the lists.
+
+### How a task runs
+
+The clock in `app/` asks the engine every half minute which scheduled tasks are due; startup tasks run when Windows starts Handyman at sign-in. One worker runs tasks one at a time. For each run the engine checks the task's modules are on and its conditions are met, asks each step's module for a plan, and stops for a preview the first time a task would delete or move anything (or for a yes, before a shut down). Approving a preview acts on exactly what it listed, less anything unticked. Every item done, skipped or failed goes in the activity log.
 
 ## Design and plans
 

@@ -68,6 +68,9 @@ pub enum EngineError {
     NoTask(i64),
     #[error("The task can't be read: {0}.")]
     Recipe(#[from] RecipeError),
+    /// A task being saved isn't complete, such as a weekly schedule with no days.
+    #[error("Check the task: {0}.")]
+    Invalid(RecipeError),
     #[error("{0}")]
     Step(#[from] StepError),
     #[error("{0}")]

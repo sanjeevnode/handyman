@@ -1,0 +1,239 @@
+//! Commands for tasks, runs and the activity log.
+
+use std::path::PathBuf;
+
+use handyman_engine::{
+    RunRequest, RunResult, StartedBy, StopFlag, TaskPlan, lock, modules_on, plan_recipe, save_task, set_task_enabled,
+};
+use handyman_scheduler::next_after;
+use handyman_store::{ActivityRow, RunRow, Store, TaskRow, Timestamp};
+use handyman_tasks::{Recipe, Trigger};
+use jiff::tz::TimeZone;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+use crate::AppState;
+
+type Answer<T> = Result<T, String>;
+
+fn text(error: impl ToString) -> String {
+    error.to_string()
+}
+
+/// A task as the Tasks screen shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    id: i64,
+    name: String,
+    enabled: bool,
+    /// None if the saved recipe can't be read; `problem` then says why.
+    recipe: Option<Recipe>,
+    /// Why it can't run as it is, such as a module that's turned off.
+    problem: Option<String>,
+    preview_approved: bool,
+    last_run: Option<RunRow>,
+    /// The next scheduled time, for tasks with a schedule.
+    next_run: Option<Timestamp>,
+    /// Queued or running now.
+    busy: bool,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn view(state: &AppState, store: &Store, task: TaskRow) -> Answer<TaskView> {
+    let on = modules_on(store, &state.modules).map_err(text)?;
+    let (recipe, problem) = match Recipe::from_json(&task.recipe) {
+        Ok(recipe) => {
+            let problem = state
+                .modules
+                .check_recipe(&recipe, |id| on.contains(&id))
+                .err()
+                .map(text);
+            (Some(recipe), problem)
+        }
+        Err(error) => (None, Some(format!("This task can't be read: {error}."))),
+    };
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC));
+    let next_run = recipe
+        .iter()
+        .flat_map(|recipe| &recipe.when)
+        .filter_map(|trigger| match trigger {
+            Trigger::Schedule(schedule) => next_after(schedule, &now),
+            _ => None,
+        })
+        .min()
+        .map(|at| at.timestamp());
+    Ok(TaskView {
+        id: task.id,
+        name: task.name,
+        enabled: task.enabled,
+        recipe,
+        problem,
+        preview_approved: task.preview_approved_at.is_some(),
+        last_run: store.last_run(task.id).map_err(text)?,
+        next_run: next_run.filter(|_| task.enabled),
+        busy: state.worker.busy_with(task.id),
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+    })
+}
+
+/// Every task, by name.
+#[tauri::command]
+pub fn tasks_list(state: State<'_, AppState>) -> Answer<Vec<TaskView>> {
+    let store = lock(&state.store);
+    let tasks = store.tasks().map_err(text)?;
+    tasks.into_iter().map(|task| view(&state, &store, task)).collect()
+}
+
+/// One task.
+#[tauri::command]
+pub fn task_get(state: State<'_, AppState>, id: i64) -> Answer<TaskView> {
+    let store = lock(&state.store);
+    let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
+    view(&state, &store, task)
+}
+
+/// Saves a task: new when `id` is missing, otherwise over the existing one.
+#[tauri::command]
+pub fn task_save(state: State<'_, AppState>, id: Option<i64>, recipe: Recipe) -> Answer<TaskView> {
+    let store = lock(&state.store);
+    let task = save_task(&store, &state.modules, id, &recipe, Timestamp::now()).map_err(text)?;
+    state.worker.previews().remove(&task.id);
+    view(&state, &store, task)
+}
+
+/// Deletes a task. Its runs stay in the activity log.
+#[tauri::command]
+pub fn task_delete(state: State<'_, AppState>, id: i64) -> Answer<()> {
+    if state.worker.busy_with(id) {
+        return Err("This task is running. Stop it first.".into());
+    }
+    lock(&state.store).delete_task(id).map_err(text)?;
+    state.worker.previews().remove(&id);
+    Ok(())
+}
+
+/// Turns a task on or off.
+#[tauri::command]
+pub fn task_set_enabled(state: State<'_, AppState>, id: i64, enabled: bool) -> Answer<TaskView> {
+    let store = lock(&state.store);
+    let task = set_task_enabled(&store, id, enabled, Timestamp::now()).map_err(text)?;
+    view(&state, &store, task)
+}
+
+/// The user's answer on the Preview screen.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    /// Paths the user unticked, to leave as they are.
+    #[serde(default)]
+    keep: Vec<PathBuf>,
+}
+
+/// Runs a task now and waits for the result. With `approve`, acts on the preview the user
+/// just looked at, less what they unticked, and nothing else.
+#[tauri::command]
+pub async fn task_run(
+    state: State<'_, AppState>,
+    id: i64,
+    approve: Option<Approval>,
+    confirmed: Option<bool>,
+) -> Answer<RunResult> {
+    let approved = match approve {
+        None => None,
+        Some(approval) => {
+            let mut plan = state
+                .worker
+                .previews()
+                .remove(&id)
+                .ok_or("That preview is out of date. Open the preview again to see what's there now.")?;
+            plan.keep(&approval.keep);
+            Some(plan)
+        }
+    };
+    let request = RunRequest {
+        approved,
+        confirmed: confirmed.unwrap_or(false),
+        ..RunRequest::new(id, StartedBy::Button)
+    };
+    let answer = state.worker.submit(request);
+    tauri::async_runtime::spawn_blocking(move || answer.recv())
+        .await
+        .map_err(text)?
+        .map_err(|_| "Handyman's worker stopped. Restart Handyman.".to_string())?
+}
+
+/// Makes a fresh preview of a task, without running it.
+#[tauri::command]
+pub async fn task_preview(app: AppHandle, id: i64) -> Answer<TaskPlan> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let (task, on) = {
+            let store = lock(&state.store);
+            let task = store.task(id).map_err(text)?.ok_or("That task no longer exists.")?;
+            (task, modules_on(&store, &state.modules).map_err(text)?)
+        };
+        let recipe = Recipe::from_json(&task.recipe).map_err(text)?;
+        let plan = plan_recipe(
+            &state.modules,
+            Some(id),
+            &recipe,
+            |module| on.contains(&module),
+            &StopFlag::new(),
+            Timestamp::now(),
+        )
+        .map_err(text)?;
+        state.worker.previews().insert(id, plan.clone());
+        Ok(plan)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// The preview waiting for a task, if a run stopped for one.
+#[tauri::command]
+pub fn task_waiting_preview(state: State<'_, AppState>, id: i64) -> Option<TaskPlan> {
+    state.worker.previews().get(&id).cloned()
+}
+
+/// Presses Stop on a running task. Returns false if it wasn't running.
+#[tauri::command]
+pub fn task_stop(state: State<'_, AppState>, id: i64) -> bool {
+    state.worker.stop(id)
+}
+
+/// Runs, newest first. Pass the oldest id you have as `before` for the next page.
+#[tauri::command]
+pub fn runs_list(state: State<'_, AppState>, before: Option<i64>, limit: Option<u32>) -> Answer<Vec<RunRow>> {
+    lock(&state.store)
+        .runs(limit.unwrap_or(50).min(500), before)
+        .map_err(text)
+}
+
+/// One run's activity, in order.
+#[tauri::command]
+pub fn run_activity(state: State<'_, AppState>, id: i64) -> Answer<Vec<ActivityRow>> {
+    lock(&state.store).activity(id).map_err(text)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Totals {
+    freed_this_month: u64,
+}
+
+/// Totals for the top of the Activity screen.
+#[tauri::command]
+pub fn activity_totals(state: State<'_, AppState>) -> Answer<Totals> {
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC));
+    let month_start = now
+        .date()
+        .first_of_month()
+        .to_zoned_datetime(now.time_zone().clone())
+        .map_err(text)?;
+    Ok(Totals {
+        freed_this_month: lock(&state.store).freed_since(month_start.timestamp()).map_err(text)?,
+    })
+}

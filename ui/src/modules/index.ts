@@ -13,4 +13,13 @@ import type { UiModule } from './types';
  */
 export const UI_MODULES: UiModule[] = [cleaning, devCleaning, organising, power, shortcuts, ssh, custom];
 
-export type { ModulePage, UiModule } from './types';
+export type { ActionUi, Field, ModulePage, UiModule } from './types';
+
+/** How the task editor shows an action, from whichever module owns it. */
+export function actionUi(kind: string) {
+  for (const module of UI_MODULES) {
+    const ui = module.actions?.[kind];
+    if (ui) return ui;
+  }
+  return undefined;
+}

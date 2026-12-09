@@ -1,0 +1,117 @@
+/*
+ * The data the background part sends, mirroring the Rust types in crates/tasks,
+ * crates/store, crates/module and crates/engine. Times are UTC strings such as
+ * "2026-12-09T09:00:00Z".
+ */
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+export const WEEKDAYS: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+export type Schedule = {
+  repeat: 'daily' | 'weekly' | 'monthly';
+  days: Weekday[];
+  /** 24-hour local time, "21:00". */
+  time: string;
+  catchUp: boolean;
+};
+
+export type Trigger =
+  | { type: 'button' }
+  | { type: 'startup' }
+  | ({ type: 'schedule' } & Schedule)
+  | { type: 'newFile'; folder: string }
+  | { type: 'shortcut'; keys: string };
+
+export type Condition =
+  | { type: 'pluggedIn' }
+  | { type: 'idleFor'; minutes: number }
+  | { type: 'freeSpaceBelow'; drive: string; gb: number }
+  | { type: 'projectNotChangedFor'; days: number };
+
+/** One thing a task does. `type` names a module's action; the rest are its settings. */
+export type Step = { type: string } & Record<string, unknown>;
+
+export type Recipe = {
+  format: number;
+  name: string;
+  enabled: boolean;
+  when: Trigger[];
+  if: Condition[];
+  do: Step[];
+};
+
+export type Outcome = 'done' | 'skipped' | 'failed' | 'stopped';
+
+export type RunRow = {
+  id: number;
+  taskId: number | null;
+  taskName: string | null;
+  startedBy: 'button' | 'startup' | 'schedule' | 'newFile' | 'shortcut' | string;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Null while it runs. */
+  outcome: Outcome | null;
+  freedBytes: number;
+  summary: string | null;
+};
+
+export type ActivityRow = {
+  id: number;
+  runId: number;
+  at: string;
+  /** deleted, recycled, moved, closed, ran, power, skipped or failed. */
+  kind: string;
+  path: string | null;
+  detail: string | null;
+  bytes: number | null;
+};
+
+export type TaskView = {
+  id: number;
+  name: string;
+  enabled: boolean;
+  recipe: Recipe | null;
+  /** Why it can't run as it is, such as a module that's turned off. */
+  problem: string | null;
+  previewApproved: boolean;
+  lastRun: RunRow | null;
+  nextRun: string | null;
+  /** Queued or running. */
+  busy: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Change = 'deleteForever' | 'toRecycleBin' | 'move' | 'closeApp' | 'runCommand' | 'power';
+
+export type PlanItem = {
+  change: Change;
+  path: string | null;
+  to: string | null;
+  group: string;
+  bytes: number;
+  modified: string | null;
+  detail: string | null;
+};
+
+export type SkippedItem = { path: string | null; why: string };
+
+export type PlannedStep = {
+  step: Step;
+  name: string;
+  guard: 'none' | 'preview' | 'confirm';
+  items: PlanItem[];
+  skipped: SkippedItem[];
+};
+
+export type TaskPlan = {
+  taskId: number | null;
+  taskName: string;
+  madeAt: string;
+  steps: PlannedStep[];
+};
+
+export type RunResult =
+  | { result: 'recorded'; run: RunRow }
+  | { result: 'needsPreview'; plan: TaskPlan; run: RunRow | null }
+  | { result: 'needsConfirm'; plan: TaskPlan };

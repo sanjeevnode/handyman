@@ -17,7 +17,11 @@ const STEPS = [
   { done: true, text: 'Can start with Windows. Turn it on in Settings.' },
   { done: true, text: 'Keeps its own database for tasks, runs and the activity log.' },
   { done: true, text: "Built from seven modules. Turn off the ones you don't need in Settings." },
-  { done: false, text: 'Next: the task engine, then cleaning Temp and the Recycle Bin on a schedule.' },
+  {
+    done: true,
+    text: 'Tasks: make one in Tasks with a When, an If and a Do. Schedules, startup, catch-up after the PC was off, Stop, previews and the activity log all work.',
+  },
+  { done: false, text: "Next: the first real actions, clearing Temp and emptying the Recycle Bin. Until then a task's steps say which phase builds them." },
 ];
 
 export function Home() {
@@ -32,7 +36,7 @@ export function Home() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
         <h1 className="m-0 font-display text-title">{greeting()}</h1>
-        <p className="m-0 text-muted">Handyman is set up. Nothing runs yet: tasks arrive in the next phase.</p>
+        <p className="m-0 text-muted">The task engine is in. The cleaning actions come next.</p>
       </header>
 
       <Card className="flex flex-col gap-3 p-4">

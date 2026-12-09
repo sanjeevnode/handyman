@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { UI_MODULES } from '@/modules';
+import { MODULES as BROWSER_MODULES } from '@/lib/browser';
 import { inApp } from '@/lib/tauri';
 
 export type ModuleAction = {
@@ -12,7 +12,7 @@ export type ModuleAction = {
   needsAdmin: boolean;
 };
 
-/** A module as the app reports it. In a plain browser only id, name and on are known. */
+/** A module as the app reports it. */
 export type ModuleState = {
   id: string;
   name: string;
@@ -32,7 +32,8 @@ type ModulesContextValue = {
 
 const ModulesContext = createContext<ModulesContextValue | null>(null);
 
-const browserList = (): ModuleState[] => UI_MODULES.map(({ id, name }) => ({ id, name, on: true, actions: [] }));
+/** In a plain browser, the stand-in's copy of the modules. */
+const browserList = (): ModuleState[] => structuredClone(BROWSER_MODULES);
 
 /** Loads which modules are on and lets any screen turn one on or off. */
 export function ModulesProvider({ children }: { children: ReactNode }) {

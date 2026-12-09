@@ -105,7 +105,9 @@ pub trait Module: Send + Sync {
     fn check_step(&self, step: &Step) -> Result<(), String>;
 
     /// Works out what a step would change, without changing anything. Only called with
-    /// a step that passed [`Module::check_step`]. Safety rules (never-touch areas, links,
+    /// a step that passed [`Module::check_step`]. Error messages are shown as they are, so
+    /// write each as a plain sentence that says what failed, such as "Couldn't read the
+    /// Temp folder: access is denied." Safety rules (never-touch areas, links,
     /// cloud files, files in use) apply here: anything refused goes in `skipped`.
     ///
     /// Until a module's phase builds this, it says so.

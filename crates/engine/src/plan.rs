@@ -93,9 +93,7 @@ pub fn plan_recipe(
         let unknown = || StepError::Unknown(step.kind.clone());
         let module = registry.owner_of(&step.kind).ok_or_else(unknown)?;
         let action = registry.action(&step.kind).ok_or_else(unknown)?;
-        let plan = module
-            .plan(step, &cx)
-            .map_err(|message| EngineError::Plan(format!("{}: {message}", action.name)))?;
+        let plan = module.plan(step, &cx).map_err(EngineError::Plan)?;
         if stop.is_stopped() {
             return Err(EngineError::Stopped);
         }

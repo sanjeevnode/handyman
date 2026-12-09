@@ -8,6 +8,7 @@ Handyman is a Windows tray app for PC chores. Plans and the design system are in
 - **A module owns its action types.** Recipes name them in `do` steps; only the owning module reads their settings. Never add module-specific actions to `crates/tasks`.
 - **Core crates never depend on Tauri.** Logic goes in `crates/*` and `modules/*` and gets tests. `app/` only wires it up: tray, windows, commands.
 - **`unsafe` lives only in `crates/win`,** behind safe functions with a `// SAFETY:` note. Other crates call those.
+- **Plan before act.** A module's `plan` changes nothing; `act` changes only the items in the plan it is given, checks each again first, and checks the Stop flag between items. Safety rules belong in `plan`, so the preview shows what will be left alone and why.
 - **Database migrations are append-only.** Add a new entry to `MIGRATIONS` in `crates/store`; never edit one that has shipped.
 - **Anything that deletes or moves files** plans first, passes the safety checks, shows a preview on its first run, and records what it did for the activity log and undo.
 - **Commands return readable errors** (`Result<T, String>` with a sentence a person can act on).

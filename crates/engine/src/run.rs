@@ -171,7 +171,7 @@ impl Runner<'_> {
             });
             if let Err(message) = result {
                 outcome = Outcome::Failed;
-                failure = Some(format!("{}: {message}", planned.name));
+                failure = Some(message);
                 break;
             }
             if stop.is_stopped() {

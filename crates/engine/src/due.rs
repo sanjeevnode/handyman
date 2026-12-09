@@ -1,7 +1,7 @@
 //! Which tasks should run now: on a schedule, or because the PC just started.
 
 use handyman_scheduler::check;
-use handyman_store::{Store, Timestamp};
+use handyman_store::Store;
 use handyman_tasks::{Recipe, Trigger};
 use jiff::ZonedDateTime;
 
@@ -58,18 +58,11 @@ pub fn due_tasks(store: &Store, now: &ZonedDateTime) -> Result<Vec<DueTask>> {
     Ok(due)
 }
 
-const STARTUP_KEY: &str = "startup.lastRunAt";
-
-/// The tasks that run when the PC starts, unless they already ran since it started.
-/// Quitting and reopening Handyman doesn't run them again; restarting the PC does.
-pub fn startup_tasks(store: &Store, booted_at: Timestamp, now: Timestamp) -> Result<Vec<DueTask>> {
-    let last_run = store
-        .setting(STARTUP_KEY)?
-        .and_then(|text| text.parse::<Timestamp>().ok());
-    if last_run.is_some_and(|last_run| last_run >= booted_at) {
-        return Ok(Vec::new());
-    }
-    store.set_setting(STARTUP_KEY, &now.to_string())?;
+/// The tasks that run when the PC starts. The app calls this only when Windows started it
+/// at sign-in, not when the user opens Handyman, so they run once per sign-in. (Windows'
+/// Fast Startup keeps the uptime counter going through a shut down, so "time since the PC
+/// started" can't be used to tell.)
+pub fn startup_tasks(store: &Store) -> Result<Vec<DueTask>> {
     Ok(store
         .tasks()?
         .into_iter()
@@ -155,33 +148,24 @@ mod tests {
     }
 
     #[test]
-    fn startup_tasks_run_once_per_pc_start() {
+    fn startup_tasks_are_the_enabled_ones_with_a_startup_trigger() {
         let (store, registry, _dir) = setup();
         let store = store.into_inner().unwrap();
         let mut recipe = delete_files_recipe("C:\\a");
         recipe.when = vec![Trigger::Startup];
+        let on = save_task(&store, &registry, None, &recipe, now()).unwrap();
+        recipe.enabled = false;
         save_task(&store, &registry, None, &recipe, now()).unwrap();
         save_task(&store, &registry, None, &delete_files_recipe("C:\\b"), now()).unwrap();
 
-        let boot: Timestamp = "2026-12-09T08:00:00Z".parse().unwrap();
+        let due = startup_tasks(&store).unwrap();
         assert_eq!(
-            startup_tasks(&store, boot, "2026-12-09T08:01:00Z".parse().unwrap())
-                .unwrap()
-                .len(),
-            1
-        );
-        // Handyman reopened, same PC start.
-        assert_eq!(
-            startup_tasks(&store, boot, "2026-12-09T12:00:00Z".parse().unwrap()).unwrap(),
-            []
-        );
-        // The PC restarted.
-        let next_boot: Timestamp = "2026-12-10T08:00:00Z".parse().unwrap();
-        assert_eq!(
-            startup_tasks(&store, next_boot, "2026-12-10T08:01:00Z".parse().unwrap())
-                .unwrap()
-                .len(),
-            1
+            due,
+            [DueTask {
+                task_id: on.id,
+                started_by: StartedBy::Startup,
+                missed: false
+            }]
         );
     }
 }

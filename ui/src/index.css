@@ -108,6 +108,11 @@
     height: 100%;
   }
 
+  /* Dark scrollbars, and light icons in date and time boxes. */
+  :root {
+    color-scheme: dark;
+  }
+
   body {
     margin: 0;
     background: var(--color-page);

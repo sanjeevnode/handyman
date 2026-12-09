@@ -1,5 +1,7 @@
-//! Commands the window can call. Each returns plain data and a readable error message.
+//! Commands the window can call for the app and its modules. Task commands are in
+//! `tasks.rs`. Each returns plain data, or an error message to show as it is.
 
+use handyman_engine::{lock, module_is_on, set_module_on as save_module_on};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -17,10 +19,7 @@ pub struct AppInfo {
 /// Basic facts for the Home and Settings screens.
 #[tauri::command]
 pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "The database is busy. Try again.".to_string())?;
+    let store = lock(&state.store);
     let data_folder = app.path().app_data_dir().map_err(|err| err.to_string())?;
     Ok(AppInfo {
         version: app.package_info().version.to_string(),
@@ -43,16 +42,13 @@ pub struct ModuleView {
 /// Every module, with whether it is on and the actions it brings.
 #[tauri::command]
 pub fn modules_list(state: State<'_, AppState>) -> Result<Vec<ModuleView>, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "The database is busy. Try again.".to_string())?;
+    let store = lock(&state.store);
     state
         .modules
         .modules()
         .map(|module| {
             let info = module.info();
-            let on = crate::modules::is_on(&store, &state.modules, info.id).map_err(|err| err.to_string())?;
+            let on = module_is_on(&store, &state.modules, info.id).map_err(|err| err.to_string())?;
             Ok(ModuleView {
                 info,
                 on,
@@ -68,9 +64,5 @@ pub fn set_module_on(state: State<'_, AppState>, id: String, on: bool) -> Result
     if state.modules.get(&id).is_none() {
         return Err(format!("There is no module called \"{id}\"."));
     }
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "The database is busy. Try again.".to_string())?;
-    crate::modules::set_on(&store, &id, on).map_err(|err| err.to_string())
+    save_module_on(&lock(&state.store), &id, on).map_err(|err| err.to_string())
 }
