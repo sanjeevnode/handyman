@@ -22,6 +22,9 @@ pub const KEPT_LINES: usize = 200;
 /// A line longer than this is cut into pieces, so output with no line breaks stays small.
 const LONGEST_LINE: usize = 4000;
 
+/// PowerShell's XML error output comes as one line, which is read whole up to this size.
+const LONGEST_XML_LINE: usize = 1 << 20;
+
 /// How long to wait for the last output after the command has ended. A program it started
 /// and left running can hold the output open; that program's output isn't waited for.
 const LAST_OUTPUT: Duration = Duration::from_secs(2);
@@ -73,13 +76,91 @@ impl Tail {
     fn push(&mut self, bytes: &[u8]) {
         // Some Windows programs write UTF-16: without its zero bytes, plain text reads fine.
         let text = String::from_utf8_lossy(bytes).replace('\0', "");
-        let line = text.trim_end_matches(['\r', '\n']);
+        let line = text.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']);
+        if line == CLIXML_START {
+            return;
+        }
+        match clixml_text(line) {
+            Some(lines) => lines.into_iter().for_each(|line| self.keep(line)),
+            None => self.keep(line.to_string()),
+        }
+    }
+
+    fn keep(&mut self, line: String) {
         if self.lines.len() == KEPT_LINES {
             self.lines.pop_front();
             self.dropped += 1;
         }
-        self.lines.push_back(line.to_string());
+        self.lines.push_back(line);
     }
+}
+
+/// The line Windows PowerShell writes before its errors when it writes them as XML, which
+/// it does when started with `-EncodedCommand` and its error output is read by a program.
+const CLIXML_START: &str = "#< CLIXML";
+
+/// The text in a line of PowerShell's XML error output, as PowerShell would have shown it,
+/// or `None` for any other line. Progress records in it are left out.
+fn clixml_text(line: &str) -> Option<Vec<String>> {
+    if !line.starts_with("<Objs ") {
+        return None;
+    }
+    let mut text = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("<S S=\"") {
+        rest = &rest[at..];
+        let (Some(open), Some(close)) = (rest.find('>'), rest.find("</S>")) else {
+            break;
+        };
+        if open < close {
+            text.push_str(&rest[open + 1..close]);
+        }
+        rest = &rest[close + 4..];
+    }
+    let text = unescape_clixml(&xml_text(&text));
+    Some(
+        text.lines()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .map(String::from)
+            .collect(),
+    )
+}
+
+/// XML's five escapes, back to the characters.
+fn xml_text(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// PowerShell writes characters XML can't hold, such as line breaks, as `_x000D_`.
+fn unescape_clixml(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("_x") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let code = rest
+            .get(2..6)
+            .filter(|_| rest.as_bytes().get(6) == Some(&b'_'))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        match code {
+            Some(character) => {
+                out.push(character);
+                rest = &rest[7..];
+            }
+            None => {
+                out.push_str("_x");
+                rest = &rest[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Runs a command in its folder, and waits until it ends, `limit` passes, or `stop` is set.
@@ -157,7 +238,12 @@ fn read_lines(stream: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>, done: 
             };
             line.extend_from_slice(&buffer[..used]);
             reader.consume(used);
-            if ends || line.len() >= LONGEST_LINE {
+            let longest = if line.starts_with(b"<Objs ") {
+                LONGEST_XML_LINE
+            } else {
+                LONGEST_LINE
+            };
+            if ends || line.len() >= longest {
                 tail.lock().unwrap_or_else(PoisonError::into_inner).push(&line);
                 line.clear();
             }
@@ -188,7 +274,7 @@ fn command(settings: &RunCommand) -> Command {
             // Encoded, so quotes and line breaks in the command reach PowerShell as typed.
             // Output comes back as UTF-8, and progress bars don't fill the log.
             let script = format!(
-                "try {{ [Console]::OutputEncoding = [Text.Encoding]::UTF8 }} catch {{}}\n\
+                "try {{ [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false }} catch {{}}\n\
                  $ProgressPreference = 'SilentlyContinue'\n{}",
                 settings.command
             );
@@ -353,6 +439,35 @@ mod tests {
         assert_eq!(tail.lines.len(), KEPT_LINES);
         assert_eq!(tail.lines[0], "6");
         assert_eq!(tail.dropped, 5);
+    }
+
+    #[test]
+    fn powershell_errors_written_as_xml_read_as_text() {
+        let mut tail = Tail::default();
+        tail.push(b"\xef\xbb\xbfready\r\n");
+        tail.push(b"#< CLIXML\r\n");
+        tail.push(
+            concat!(
+                r#"<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">"#,
+                r#"<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN>"#,
+                r#"<MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV></PR></MS></Obj>"#,
+                r#"<S S="Error">Write-Error : went &lt;very&gt; wrong_x000D__x000A_</S>"#,
+                r#"<S S="Error">At line:3 char:1_x000D__x000A_</S>"#,
+                r#"<S S="Error">_x000D__x000A_</S>"#,
+                r#"<S S="Error">    + FullyQualifiedErrorId : snake_x_case_x000D__x000A_</S></Objs>"#,
+                "\r\n"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(
+            Vec::from(tail.lines),
+            [
+                "ready",
+                "Write-Error : went <very> wrong",
+                "At line:3 char:1",
+                "    + FullyQualifiedErrorId : snake_x_case",
+            ]
+        );
     }
 
     #[test]

@@ -127,7 +127,8 @@ fn the_plan_names_the_command() {
     assert!(error.starts_with("The program"), "{error}");
 }
 
-// The rest start real processes, through `sh` off Windows.
+// The rest start real processes: through `sh` off Windows, and through Command Prompt and
+// Windows PowerShell on Windows.
 #[cfg(unix)]
 mod running {
     use super::*;
@@ -258,5 +259,78 @@ mod running {
             Ok(())
         );
         assert!(reported.is_empty());
+    }
+}
+
+#[cfg(windows)]
+mod running_on_windows {
+    use super::*;
+
+    fn powershell(command: &str) -> Step {
+        let command = serde_json::to_string(command).unwrap();
+        step(&format!(
+            r#"{{"type":"runCommand","shell":"powerShell","command":{command}}}"#
+        ))
+    }
+
+    fn output(reported: &[ItemOutcome]) -> &str {
+        match reported.get(1) {
+            Some(ItemOutcome::Output(text)) => text,
+            _ => panic!("no output: {reported:?}"),
+        }
+    }
+
+    #[test]
+    fn command_prompt_keeps_both_streams_and_the_exit_code() {
+        let (result, reported) = act(&shell("echo one& echo two 1>&2& exit /b 3", ""), &StopFlag::new());
+        assert_eq!(result, Err("It ended with exit code 3.".into()));
+        let mut lines: Vec<&str> = output(&reported).lines().map(str::trim).collect();
+        lines.sort_unstable();
+        assert_eq!(lines, ["one", "two"]);
+    }
+
+    #[test]
+    fn powershell_gets_the_command_as_typed() {
+        let (result, reported) = act(
+            &powershell("$word = 'caf\u{e9}'\nWrite-Output 'say \"hi\" & go'\nWrite-Output $word"),
+            &StopFlag::new(),
+        );
+        assert_eq!(result, Ok(()), "{reported:?}");
+        assert_eq!(output(&reported), "say \"hi\" & go\ncaf\u{e9}");
+    }
+
+    #[test]
+    fn powershell_errors_read_as_text() {
+        let (result, reported) = act(&powershell("Write-Error 'went wrong'"), &StopFlag::new());
+        assert!(result.is_err(), "{reported:?}");
+        let text = output(&reported);
+        assert!(text.contains("went wrong"), "{text}");
+        assert!(!text.contains("CLIXML") && !text.contains("<Objs"), "{text}");
+    }
+
+    #[test]
+    fn a_program_gets_its_arguments() {
+        let run = step(
+            r#"{"type":"runCommand","shell":"program","command":"%SystemRoot%\\System32\\cmd.exe","arguments":"/d /c echo hello there"}"#,
+        );
+        let (result, reported) = act(&run, &StopFlag::new());
+        assert_eq!(result, Ok(()), "{reported:?}");
+        assert_eq!(output(&reported).trim(), "hello there");
+    }
+
+    #[test]
+    fn stops_at_the_time_limit() {
+        let settings: RunCommand = settings(&shell("echo started& ping -n 30 127.0.0.1 >nul", "")).unwrap();
+        let started = Instant::now();
+        let ran = command::run(
+            &settings,
+            &settings.folder(),
+            Duration::from_millis(1500),
+            &StopFlag::new(),
+        )
+        .unwrap();
+        assert_eq!(ran.ended, Ended::TimedOut);
+        assert_eq!(ran.output, ["started"]);
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
     }
 }
