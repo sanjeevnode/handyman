@@ -39,11 +39,21 @@ pub fn recipe_file(store: &Store, id: i64) -> Result<String> {
     Ok(recipe.to_json()? + "\n")
 }
 
-/// Names Windows keeps for devices, which no file can have, with or without an ending.
-const RESERVED_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
-    "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+/// Names Windows keeps for devices. A file named one of these, or one of these and then a
+/// dot and anything ("NUL.old.lnk"), is the device and not a file.
+const RESERVED_NAMES: [&str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹",
+    "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²",
+    "LPT³",
 ];
+
+/// Whether Windows would take a file of this name for a device.
+fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    RESERVED_NAMES
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(stem))
+}
 
 /// A task's name made safe as a file name, without its ending: no characters Windows
 /// refuses, no dots or spaces at the end, at most 80 characters.
@@ -63,11 +73,8 @@ pub fn safe_file_name(name: &str) -> String {
     let safe = safe.trim_end_matches(['.', ' ']);
     if safe.is_empty() {
         "Task".into()
-    } else if RESERVED_NAMES
-        .iter()
-        .any(|reserved| reserved.eq_ignore_ascii_case(safe))
-    {
-        format!("{safe} task")
+    } else if is_device_name(safe) {
+        format!("Task {safe}")
     } else {
         safe.into()
     }
@@ -523,9 +530,14 @@ mod tests {
         assert_eq!(safe_file_name("   "), "Task");
         assert_eq!(safe_file_name(&"a".repeat(200)).len(), 80);
         assert_eq!(safe_file_name(&format!("{}.  x", "a".repeat(79))), "a".repeat(79));
-        assert_eq!(safe_file_name("NUL"), "NUL task");
-        assert_eq!(safe_file_name("com1"), "com1 task");
+        assert_eq!(safe_file_name("NUL"), "Task NUL");
+        assert_eq!(safe_file_name("com1"), "Task com1");
+        assert_eq!(safe_file_name("NUL.old"), "Task NUL.old");
+        assert_eq!(safe_file_name("Aux. cleanup"), "Task Aux. cleanup");
+        assert_eq!(safe_file_name("lpt¹"), "Task lpt¹");
         assert_eq!(safe_file_name("Console"), "Console");
+        assert_eq!(safe_file_name("Nullify temp"), "Nullify temp");
+        assert_eq!(safe_file_name("COM10"), "COM10");
     }
 
     #[test]

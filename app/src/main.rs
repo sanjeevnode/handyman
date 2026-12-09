@@ -28,10 +28,11 @@ mod watcher;
 mod worker;
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::path::Path;
 
-use handyman_engine::{RunRequest, make_ready_made_tasks, startup_tasks, task_to_run};
+use handyman_engine::{RunRequest, lock, make_ready_made_tasks, startup_tasks, task_to_run};
 use handyman_module::Registry;
 use handyman_store::{Store, Timestamp};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
@@ -43,6 +44,13 @@ const MAIN_WINDOW: &str = "main";
 
 /// Passed by the "start with Windows" entry, so Handyman starts quietly in the tray.
 const STARTED_BY_WINDOWS: &str = "--autostart";
+
+/// Passed by the uninstaller, so Handyman deletes the task icons it made and ends. An
+/// update doesn't pass it, and keeps them.
+const REMOVE_ICONS: &str = "--remove-icons";
+
+/// Whether this copy has run the "At startup" tasks, which run once a session.
+static STARTUP_RAN: AtomicBool = AtomicBool::new(false);
 
 /// The app's id before version 0.3, which named its data folder.
 const OLD_IDENTIFIER: &str = "io.github.sanjeevnode.handyman";
@@ -88,18 +96,29 @@ fn main() {
     if let Some(code) = handyman_modules::admin_job(&args) {
         std::process::exit(code);
     }
+    let context = tauri::generate_context!();
+    if args.iter().any(|arg| arg == REMOVE_ICONS) {
+        // Where Tauri keeps the data folder: the user's roaming AppData, under the app's id.
+        if let Some(folder) = dirs::data_dir() {
+            icons::remove_all(&folder.join(&context.config().identifier).join(DATABASE_FILES[0]));
+        }
+        std::process::exit(0);
+    }
     let app = tauri::Builder::default()
         // Opening Handyman again (from the Start menu, say) shows the window that is
         // already running instead of starting a second copy. A task's icon runs its task
         // there, in the background, and the window stays as it is.
-        .plugin(tauri_plugin_single_instance::init(
-            |app, args, _cwd| match task_to_run(&args) {
-                Some(task) => icons::run(app, task),
-                None => {
-                    let _ = open_main_window(app);
-                }
-            },
-        ))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(task) = task_to_run(&args) {
+                icons::run(app, task);
+            } else if args.iter().any(|arg| arg == STARTED_BY_WINDOWS) {
+                // Windows started Handyman after a task's icon already had: it stays in
+                // the tray and runs the startup tasks.
+                run_startup_tasks(app);
+            } else {
+                let _ = open_main_window(app);
+            }
+        }))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -108,6 +127,11 @@ fn main() {
             Some(vec![STARTED_BY_WINDOWS]),
         ))
         .setup(|app| {
+            // Before any window: a copy a task's icon started would otherwise be taken
+            // for that task's pinned button.
+            if let Err(error) = handyman_win::set_app_id(&app.config().identifier) {
+                log::warn!("Couldn't set the taskbar id: {error}");
+            }
             let data_folder = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_folder)?;
             logfile::start(&data_folder.join(LOG_FOLDER));
@@ -134,13 +158,6 @@ fn main() {
             let started_by_windows = std::env::args().any(|arg| arg == STARTED_BY_WINDOWS);
             // A task's icon started Handyman: it runs that task and stays in the tray.
             let icon_task = task_to_run(&std::env::args().collect::<Vec<_>>());
-            // A pause saved before ("for an hour", "until turned back on") still holds.
-            let paused = handyman_engine::paused(&store, Timestamp::now())?.is_some();
-            let at_startup = if started_by_windows && !paused {
-                startup_tasks(&store)?
-            } else {
-                Vec::new()
-            };
 
             app.manage(AppState {
                 store: Mutex::new(store),
@@ -154,9 +171,8 @@ fn main() {
             });
             shortcuts::sync(app.handle());
             watcher::Watch::start(app.handle());
-            let state = app.state::<AppState>();
-            for task in at_startup {
-                state.worker.queue(RunRequest::new(task.task_id, task.started_by));
+            if started_by_windows {
+                run_startup_tasks(app.handle());
             }
             if let Some(task) = icon_task {
                 icons::run(app.handle(), task);
@@ -250,7 +266,7 @@ fn main() {
             updates::update_state,
             updates::update_open,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Handyman could not start");
 
     app.run(|_app, event| {
@@ -281,6 +297,34 @@ fn bring_old_data(old: &Path, new: &Path) {
 pub fn window_in_front(app: &AppHandle) -> bool {
     app.get_webview_window(MAIN_WINDOW)
         .is_some_and(|window| window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false))
+}
+
+/// Runs the "At startup" tasks, once a session: when Windows starts Handyman, or when
+/// Windows' start reaches a copy a task's icon started first. A pause saved before ("for
+/// an hour", "until turned back on") still holds.
+fn run_startup_tasks(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if STARTUP_RAN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let tasks = {
+        let store = lock(&state.store);
+        match handyman_engine::paused(&store, Timestamp::now()) {
+            Ok(None) => startup_tasks(&store),
+            Ok(Some(_)) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    };
+    match tasks {
+        Ok(tasks) => {
+            for task in tasks {
+                state.worker.queue(RunRequest::new(task.task_id, task.started_by));
+            }
+        }
+        Err(error) => log::warn!("Couldn't read the startup tasks: {error}"),
+    }
 }
 
 /// Shows the main window, creating it if it was closed.

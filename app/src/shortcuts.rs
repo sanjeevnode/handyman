@@ -263,6 +263,9 @@ pub fn app_shortcut_set(app: AppHandle, id: String, keys: Option<String>) -> Res
 /// `dont_ask`, a task that shuts down or closes apps goes ahead without the confirmation
 /// box, as the user chose in Settings.
 fn run(app: &AppHandle, task_id: i64, dont_ask: bool) {
+    if dont_ask && let Err(error) = crate::confirm::settle_ticks(app, task_id) {
+        log::warn!("Couldn't settle the ticks for task {task_id}: {error}");
+    }
     let request = RunRequest {
         confirmed: dont_ask,
         ..RunRequest::new(task_id, StartedBy::Shortcut)

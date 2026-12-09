@@ -116,22 +116,26 @@ pub fn icon_file_name(task_name: &str, nth: usize) -> String {
 }
 
 /// The id Windows' taskbar knows an icon by. Each task has its own, so two pinned tasks
-/// are two buttons, and neither is taken for Handyman's own window.
-pub fn taskbar_id(app_id: &str, task_id: i64) -> String {
-    format!("{app_id}.task.{task_id}")
+/// are two buttons, and neither is taken for Handyman's own window. The second the task
+/// was made is part of it, so a later task given a deleted task's id isn't grouped with
+/// the deleted task's pinned copy.
+pub fn taskbar_id(app_id: &str, task: IconTask) -> String {
+    format!("{app_id}.task.{}.{}", task.task_id, task.made)
 }
 
 /// What to do about one icon after the tasks changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IconChange {
-    /// Its task was deleted: delete the icon.
+    /// Its task was deleted, or it is a spare left over from a rename: delete the icon.
     Remove(Icon),
     /// Its task was renamed: make it again under the new name.
     Rename { icon: Icon, name: String },
 }
 
 /// What the icons need after the tasks changed. A task with the icon's id but made at
-/// another time is a new task, and the icon's task is gone.
+/// another time is a new task, and the icon's task is gone. An icon under an old name
+/// beside one under the task's name, in the same place, is a spare: a rename that
+/// couldn't delete the old file kept both.
 pub fn icon_changes(icons: &[Icon], tasks: &[TaskRow]) -> Vec<IconChange> {
     icons
         .iter()
@@ -142,10 +146,23 @@ pub fn icon_changes(icons: &[Icon], tasks: &[TaskRow]) -> Vec<IconChange> {
             };
             match tasks.iter().find(|task| mine.is(task)) {
                 None => Some(IconChange::Remove(icon.clone())),
-                Some(task) if task.name.trim() != icon.name => Some(IconChange::Rename {
-                    icon: icon.clone(),
-                    name: task.name.trim().to_string(),
-                }),
+                Some(task) if task.name.trim() != icon.name => {
+                    let name = task.name.trim();
+                    let spare = icons.iter().any(|other| {
+                        other.task_id == icon.task_id
+                            && other.made == icon.made
+                            && other.place == icon.place
+                            && other.name == name
+                    });
+                    Some(if spare {
+                        IconChange::Remove(icon.clone())
+                    } else {
+                        IconChange::Rename {
+                            icon: icon.clone(),
+                            name: name.to_string(),
+                        }
+                    })
+                }
                 Some(_) => None,
             }
         })
@@ -225,10 +242,15 @@ mod tests {
         assert_eq!(icon_file_name("Clear Temp folder", 1), "Clear Temp folder.lnk");
         assert_eq!(icon_file_name("Clear Temp folder", 2), "Clear Temp folder (2).lnk");
         assert_eq!(icon_file_name("Back up: D:\\code?", 1), "Back up D code.lnk");
-        assert_eq!(icon_file_name("con", 1), "con task.lnk");
+        assert_eq!(icon_file_name("con", 1), "Task con.lnk");
+        assert_eq!(icon_file_name("nul.old", 1), "Task nul.old.lnk");
+        let four = IconTask {
+            task_id: 4,
+            made: 1_765_000_000,
+        };
         assert_eq!(
-            taskbar_id("com.sanjeevnode.handyman", 4),
-            "com.sanjeevnode.handyman.task.4"
+            taskbar_id("com.sanjeevnode.handyman", four),
+            "com.sanjeevnode.handyman.task.4.1765000000"
         );
     }
 
@@ -260,6 +282,23 @@ mod tests {
                     name: "Tidy my Downloads".into(),
                 },
                 IconChange::Remove(icons[4].clone()),
+            ]
+        );
+
+        // A rename that couldn't delete the old file left a spare beside the new one.
+        let spare = vec![
+            icon(&temp, Place::Desktop, "Old name"),
+            icon(&temp, Place::Desktop, "Clear Temp folder"),
+            icon(&temp, Place::StartMenu, "Old name"),
+        ];
+        assert_eq!(
+            icon_changes(&spare, &tasks),
+            vec![
+                IconChange::Remove(spare[0].clone()),
+                IconChange::Rename {
+                    icon: spare[2].clone(),
+                    name: "Clear Temp folder".into(),
+                },
             ]
         );
     }

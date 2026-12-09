@@ -24,7 +24,7 @@ pub use apps::{
     is_running, lock, memory, open_apps, power_off, program_name, programs, run_quietly, still_open, suspend,
     vpn_connections,
 };
-pub use links::{Link, make_link};
+pub use links::{Link, make_link, set_app_id};
 pub use powershell::{AsAdmin, powershell_encoded, run_as_admin};
 pub use web::{fetch_text, open_link, windows_version};
 

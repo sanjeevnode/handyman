@@ -329,7 +329,7 @@ function Shortcuts() {
   return (
     <Group
       title="Keyboard shortcuts"
-      description="They work anywhere in Windows, with this window closed. Change a task's keys in the task. Turning off Ask first lets the keys shut down or close apps at once."
+      description="They work anywhere in Windows, with this window closed. Change a task's keys in the task. Turning off Ask first lets the keys shut down or close apps at once. It turns back on when the keys or those steps change."
     >
       {own.map((item) => {
         const open = editing?.id === item.id;

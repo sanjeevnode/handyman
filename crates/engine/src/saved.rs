@@ -167,7 +167,8 @@ pub fn never_touch_rules(store: &Store) -> Result<NeverTouch> {
 ///
 /// A step's settings must be right even if its module is off, so turning the module on
 /// later just works. When the steps change, the preview approval is cleared, so the
-/// next run shows the preview again.
+/// next run shows the preview again. A shortcut set not to ask asks again when its keys
+/// change or the steps that ask do (see [`asks_again`]).
 pub fn save_task(
     store: &Store,
     registry: &Registry,
@@ -175,7 +176,20 @@ pub fn save_task(
     recipe: &Recipe,
     now: Timestamp,
 ) -> Result<TaskRow> {
-    let recipe = &with_tidy_shortcut(recipe);
+    let mut recipe = with_tidy_shortcut(recipe);
+    let old = match id {
+        Some(id) => Some(store.task(id)?.ok_or(EngineError::NoTask(id))?),
+        None => None,
+    };
+    let old_recipe = old.as_ref().and_then(|old| Recipe::from_json(&old.recipe).ok());
+    if asks_again(registry, old_recipe.as_ref(), &recipe) {
+        for trigger in &mut recipe.when {
+            if let Trigger::Shortcut { dont_ask, .. } = trigger {
+                *dont_ask = false;
+            }
+        }
+    }
+    let recipe = &recipe;
     recipe.check().map_err(|error| match error {
         RecipeError::BadShortcut(why) => EngineError::Plan(why),
         error => EngineError::Invalid(error),
@@ -195,16 +209,46 @@ pub fn save_task(
     let id = match id {
         None => store.add_task(recipe.name.trim(), recipe.enabled, &json, now)?,
         Some(id) => {
-            let old = store.task(id)?.ok_or(EngineError::NoTask(id))?;
-            let old_steps = Recipe::from_json(&old.recipe).ok().map(|old| old.steps);
             store.update_task(id, recipe.name.trim(), recipe.enabled, &json, now)?;
-            if old_steps.as_ref() != Some(&recipe.steps) {
+            if old_recipe.map(|old| old.steps).as_ref() != Some(&recipe.steps) {
                 store.clear_preview_approval(id)?;
             }
             id
         }
     };
     store.task(id)?.ok_or(EngineError::NoTask(id))
+}
+
+/// Whether a shortcut set to run without asking must ask again. The user said yes to
+/// those keys running those steps, so it asks again when the task no longer has a step
+/// that asks, when the keys change, or when a step that asks is added or taken away: a
+/// task that closed apps without asking doesn't then restart the PC without asking.
+/// Changing a step's settings, as the confirmation box's ticks do, keeps it.
+fn asks_again(registry: &Registry, old: Option<&Recipe>, new: &Recipe) -> bool {
+    if !new.shortcut_dont_ask() {
+        return false;
+    }
+    if !needs_yes(registry, new) {
+        return true;
+    }
+    let Some(old) = old else { return false };
+    let asking = |recipe: &Recipe| {
+        let mut kinds: Vec<String> = recipe
+            .steps
+            .iter()
+            .filter(|step| {
+                registry
+                    .action(&step.kind)
+                    .is_some_and(|action| action.guard == Guard::Confirm)
+            })
+            .map(|step| step.kind.clone())
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    };
+    let keys_changed = old.shortcut().is_some_and(|keys| Some(keys) != new.shortcut());
+    keys_changed || asking(old) != asking(new)
 }
 
 /// Makes a copy of a task, named "… (copy)". The copy starts off, so it doesn't run twice
@@ -643,5 +687,81 @@ mod tests {
         let keyless = save_task(&store, &registry, None, &keyless, now()).unwrap();
         let error = set_shortcut_dont_ask(&store, &registry, keyless.id, true, now()).unwrap_err();
         assert!(error.to_string().contains("no keyboard shortcut"), "{error}");
+    }
+
+    #[test]
+    fn a_shortcut_asks_again_when_its_keys_or_asking_steps_change() {
+        let (store, registry, _dir) = setup();
+        let store = store.into_inner().unwrap();
+        let mut recipe = delete_files_recipe("C:\\a");
+        recipe.name = "Close Teams".into();
+        recipe.steps = vec![handyman_tasks::Step::new("fakeShutDown")];
+        recipe.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+T".into(),
+            dont_ask: false,
+        }];
+        let task = save_task(&store, &registry, None, &recipe, now()).unwrap();
+        let dont_ask = |row: &TaskRow| Recipe::from_json(&row.recipe).unwrap().shortcut_dont_ask();
+        let saved = |row: &TaskRow| Recipe::from_json(&row.recipe).unwrap();
+        let quiet = |store: &Store| set_shortcut_dont_ask(store, &registry, task.id, true, now()).unwrap();
+
+        // A step's settings changing, or a step that doesn't ask, keeps it.
+        let mut same = saved(&quiet(&store));
+        same.steps[0].params.insert("closeEverythingFirst".into(), false.into());
+        same.steps.push(handyman_tasks::Step::new("fakeRun"));
+        same.when = vec![Trigger::Shortcut {
+            keys: "ctrl+alt+t".into(),
+            dont_ask: true,
+        }];
+        assert!(dont_ask(
+            &save_task(&store, &registry, Some(task.id), &same, now()).unwrap()
+        ));
+
+        // Another step that asks, in place of the old one or beside it, asks again.
+        let mut restart = saved(&quiet(&store));
+        restart.steps = vec![handyman_tasks::Step::new("fakeRestart")];
+        assert!(!dont_ask(
+            &save_task(&store, &registry, Some(task.id), &restart, now()).unwrap()
+        ));
+        let mut both = saved(&quiet(&store));
+        both.steps.push(handyman_tasks::Step::new("fakeShutDown"));
+        assert!(!dont_ask(
+            &save_task(&store, &registry, Some(task.id), &both, now()).unwrap()
+        ));
+
+        // So do other keys.
+        let mut keys = saved(&quiet(&store));
+        keys.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+Y".into(),
+            dont_ask: true,
+        }];
+        assert!(!dont_ask(
+            &save_task(&store, &registry, Some(task.id), &keys, now()).unwrap()
+        ));
+
+        // A task with no step that asks never keeps the flag, even a new one.
+        let mut files = saved(&quiet(&store));
+        files.steps = vec![handyman_tasks::Step::new("fakeRun")];
+        let files = save_task(&store, &registry, Some(task.id), &files, now()).unwrap();
+        assert!(!dont_ask(&files));
+        let mut new = saved(&files);
+        new.name = "New".into();
+        new.when = vec![Trigger::Shortcut {
+            keys: "Ctrl+Alt+N".into(),
+            dont_ask: true,
+        }];
+        assert!(!dont_ask(&save_task(&store, &registry, None, &new, now()).unwrap()));
+
+        // Keys given to a task that had none, as a restore does, keep it.
+        let mut asking = saved(&files);
+        asking.steps = vec![handyman_tasks::Step::new("fakeShutDown")];
+        save_task(&store, &registry, Some(task.id), &asking, now()).unwrap();
+        let with_keys = saved(&quiet(&store));
+        let mut keyless = with_keys.clone();
+        keyless.when = vec![Trigger::Button];
+        save_task(&store, &registry, Some(task.id), &keyless, now()).unwrap();
+        assert!(dont_ask(
+            &save_task(&store, &registry, Some(task.id), &with_keys, now()).unwrap()
+        ));
     }
 }

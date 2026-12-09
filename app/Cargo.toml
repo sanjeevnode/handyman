@@ -12,6 +12,8 @@ default-run = "handyman"
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
+# The version Tauri finds its data folder with, for --remove-icons, which runs before it.
+dirs = "7"
 handyman-engine.workspace = true
 handyman-module.workspace = true
 handyman-ops.workspace = true

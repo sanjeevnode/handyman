@@ -36,7 +36,10 @@ function keysOf(recipe: Recipe): string {
   return shortcut?.type === 'shortcut' ? shortcut.keys : '';
 }
 
-/** Whether the task's keys run it without asking, as set in Settings. Kept when the keys change. */
+/**
+ * Whether the task's keys run it without asking, as set in Settings. It was said yes to for
+ * the saved keys, so other keys ask first again, as Handyman does when it saves them.
+ */
 function dontAskOf(recipe: Recipe): boolean {
   return recipe.when.some((t) => t.type === 'shortcut' && t.dontAsk === true);
 }
@@ -65,12 +68,18 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
   const [deleting, setDeleting] = useState(false);
   const [copying, setCopying] = useState(false);
   const [exported, setExported] = useState<string | null>(null);
+  // The keys as saved, and whether they ask first.
+  const [savedKeys, setSavedKeys] = useState({ keys: '', dontAsk: false });
   const { run, starting, notice } = useRun();
 
   useEffect(() => {
     if (taskId === null) return;
     api.task(taskId).then(
-      (task) => setDraft(task.recipe ?? blank()),
+      (task) => {
+        const recipe = task.recipe ?? blank();
+        setDraft(recipe);
+        setSavedKeys({ keys: keysOf(recipe), dontAsk: dontAskOf(recipe) });
+      },
       (error) => setProblem(errorText(error)),
     );
   }, [taskId]);
@@ -238,7 +247,15 @@ export function TaskDetails({ taskId, copied = false, imported = false }: { task
           icon={Keyboard}
           title="Keyboard shortcut"
           description="Runs it from anywhere, without opening Handyman."
-          below={<KeyRecorder keys={keys} onChange={(next) => update({ when: joinWhen(primary, next, dontAsk) })} />}
+          below={
+            <KeyRecorder
+              keys={keys}
+              onChange={(next) => {
+                const same = next.trim().toLowerCase() === savedKeys.keys.toLowerCase();
+                update({ when: joinWhen(primary, next, same && savedKeys.dontAsk) });
+              }}
+            />
+          }
         />
       </Group>
 

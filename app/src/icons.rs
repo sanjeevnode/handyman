@@ -12,7 +12,7 @@ use handyman_engine::{
     Icon, IconChange, IconTask, Place, RunRequest, START_MENU_FOLDER, StartedBy, icon_changes, icon_file_name, icons,
     lock, run_arguments, set_icons, taskbar_id,
 };
-use handyman_store::TaskRow;
+use handyman_store::{Store, TaskRow};
 use handyman_win::{KnownFolder, Link, known_folder, make_link};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -52,6 +52,12 @@ fn present(app: &AppHandle) -> Result<Vec<Icon>, String> {
         set_icons(&store, &list).map_err(text)?;
     }
     Ok(list)
+}
+
+/// Whether two paths name the same file. Windows doesn't tell upper and lower case
+/// apart, so a task renamed from "Backup" to "backup" keeps its own file.
+fn same_path(one: &Path, other: &Path) -> bool {
+    one.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
 }
 
 fn is_for(icon: &Icon, task: IconTask) -> bool {
@@ -112,13 +118,13 @@ fn make(app: &AppHandle, task: IconTask, place: Place, name: &str, reuse: Option
     std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't make {}: {error}", folder.display()))?;
     let path = (1..)
         .map(|nth| folder.join(icon_file_name(name, nth)))
-        .find(|path| !path.exists() || reuse == Some(path.as_path()))
+        .find(|path| !path.exists() || reuse.is_some_and(|own| same_path(own, path)))
         .expect("some number is free");
     let target = std::env::current_exe().map_err(text)?;
     let arguments = run_arguments(task);
     let description = format!("Runs \"{name}\" in Handyman");
     let task_id = task.task_id;
-    let app_id = taskbar_id(&app.config().identifier, task_id);
+    let app_id = taskbar_id(&app.config().identifier, task);
     make_link(
         &path,
         &Link {
@@ -176,34 +182,56 @@ pub fn sync(app: &AppHandle) {
         return;
     }
     for change in changes {
-        let (old, new) = match change {
-            IconChange::Remove(icon) => (icon, None),
-            IconChange::Rename { icon, name } => {
+        match change {
+            IconChange::Remove(old) => match remove(&old) {
+                Ok(()) => list.retain(|icon| icon != &old),
+                // Kept in the list, so the next change tries again.
+                Err(why) => log::warn!("{why}"),
+            },
+            IconChange::Rename { icon: old, name } => {
                 let task = IconTask {
-                    task_id: icon.task_id,
-                    made: icon.made,
+                    task_id: old.task_id,
+                    made: old.made,
                 };
-                match make(app, task, icon.place, &name, Some(Path::new(&icon.path))) {
-                    Ok(new) => (icon, Some(new)),
+                let new = match make(app, task, old.place, &name, Some(Path::new(&old.path))) {
+                    Ok(new) => new,
                     Err(why) => {
-                        log::warn!("Couldn't rename the shortcut at {}: {why}", icon.path);
+                        log::warn!("Couldn't rename the shortcut at {}: {why}", old.path);
                         continue;
                     }
+                };
+                // Made again under the same name, the file is already the new icon.
+                let replaced = same_path(Path::new(&new.path), Path::new(&old.path));
+                if !replaced && let Err(why) = remove(&old) {
+                    // The old file is still there. It stays in the list as a spare beside
+                    // the new one, which the next change tries to delete again.
+                    log::warn!("{why}");
+                } else {
+                    list.retain(|icon| icon != &old);
                 }
+                list.push(new);
             }
-        };
-        // Made again under the same name, the file is already the new icon.
-        let replaced = new.as_ref().is_some_and(|new| new.path == old.path);
-        if !replaced && let Err(why) = remove(&old) {
-            log::warn!("{why}");
         }
-        list.retain(|icon| icon != &old);
-        list.extend(new);
     }
     let state = app.state::<AppState>();
     if let Err(error) = set_icons(&lock(&state.store), &list) {
         log::warn!("Couldn't save the list of shortcuts: {error}");
     }
+}
+
+/// The uninstaller's job: deletes every task icon Handyman made, and the Start menu
+/// folder with the last of them, and forgets them. Copies pinned to the taskbar are
+/// Windows' own, and stay.
+pub fn remove_all(database: &Path) {
+    if !database.exists() {
+        return;
+    }
+    let Ok(store) = Store::open(database) else {
+        return;
+    };
+    let Ok(list) = icons(&store) else { return };
+    let left: Vec<Icon> = list.into_iter().filter(|icon| remove(icon).is_err()).collect();
+    let _ = set_icons(&store, &left);
 }
 
 /// Runs the task an icon was clicked for, in the background like its keyboard shortcut.
@@ -225,4 +253,62 @@ pub fn run(app: &AppHandle, task: IconTask) {
         return;
     }
     state.worker.queue(RunRequest::new(task_id, StartedBy::Icon));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn icon(task_id: i64, place: Place, path: &Path) -> Icon {
+        Icon {
+            task_id,
+            made: 100,
+            place,
+            path: path.to_string_lossy().into_owned(),
+            name: "Clear Temp folder".into(),
+        }
+    }
+
+    #[test]
+    fn uninstalling_deletes_the_icons_and_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = dir.path().join("Desktop").join("Clear Temp folder.lnk");
+        let folder = dir.path().join("Programs").join(START_MENU_FOLDER);
+        let start_menu = folder.join("Clear Temp folder.lnk");
+        for file in [&desktop, &start_menu] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"lnk").unwrap();
+        }
+        let database = dir.path().join("handyman.db");
+        {
+            let store = Store::open(&database).unwrap();
+            let list = [
+                icon(1, Place::Desktop, &desktop),
+                icon(1, Place::StartMenu, &start_menu),
+            ];
+            set_icons(&store, &list).unwrap();
+        }
+
+        remove_all(&database);
+        assert!(!desktop.exists());
+        assert!(!start_menu.exists());
+        assert!(!folder.exists());
+        assert!(icons(&Store::open(&database).unwrap()).unwrap().is_empty());
+
+        // No database, as when Handyman never started: nothing to do.
+        remove_all(&dir.path().join("none").join("handyman.db"));
+        assert!(!dir.path().join("none").exists());
+    }
+
+    #[test]
+    fn paths_match_without_case() {
+        assert!(same_path(
+            Path::new("C:\\Desktop\\clear temp.lnk"),
+            Path::new("C:\\Desktop\\Clear Temp.lnk")
+        ));
+        assert!(!same_path(
+            Path::new("C:\\Desktop\\a.lnk"),
+            Path::new("C:\\Desktop\\b.lnk")
+        ));
+    }
 }

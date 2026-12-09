@@ -166,6 +166,7 @@ impl Module for Power {
     fn actions(&self) -> &'static [ActionInfo] {
         const ACTIONS: &[ActionInfo] = &[
             ActionInfo::new("fakeShutDown", "Shut down", Guard::Confirm),
+            ActionInfo::new("fakeRestart", "Restart", Guard::Confirm),
             ActionInfo::new("fakeRun", "Run a command", Guard::None).runs_code(),
         ];
         ACTIONS

@@ -27,6 +27,19 @@ pub fn make_link(path: &Path, link: &Link<'_>) -> io::Result<()> {
     }
 }
 
+/// Gives this copy of Handyman its own taskbar id, whichever shortcut started it. Windows
+/// otherwise files a copy a task's icon started under that task's pinned button, window
+/// and all. Call it before any window or tray icon is made.
+pub fn set_app_id(app_id: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    return imp::set_app_id(app_id);
+    #[cfg(not(windows))]
+    {
+        let _ = app_id;
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::io;
@@ -39,10 +52,16 @@ mod imp {
     };
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-    use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, ShellLink};
+    use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink};
     use windows::core::{HSTRING, Interface};
 
     use super::Link;
+
+    pub fn set_app_id(app_id: &str) -> io::Result<()> {
+        // SAFETY: the string lives until the call returns; Windows keeps its own copy.
+        unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }
+            .map_err(|error| io::Error::other(error.message()))
+    }
 
     pub fn make_link(path: &Path, link: &Link<'_>) -> io::Result<()> {
         // A thread of its own, so COM can be set up for it whatever the caller's thread uses.

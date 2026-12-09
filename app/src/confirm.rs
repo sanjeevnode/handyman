@@ -358,6 +358,42 @@ fn remember(app: &AppHandle, request: &mut RunRequest, ticks: Ticks) -> Result<(
     Ok(())
 }
 
+/// A shortcut set not to ask skips the box, so its run takes the ticks the box would have
+/// shown: the step's own, else the last choice, else both on. They are written into the
+/// task, as a yes in the box writes them.
+pub fn settle_ticks(app: &AppHandle, task_id: i64) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let store = lock(&state.store);
+    let Some(task) = store.task(task_id).map_err(|error| error.to_string())? else {
+        return Ok(());
+    };
+    let mut recipe = Recipe::from_json(&task.recipe).map_err(|error| error.to_string())?;
+    let mut touched = false;
+    for step in recipe
+        .steps
+        .iter_mut()
+        .filter(|step| ENDS_SESSION.contains(&step.kind.as_str()))
+    {
+        let mut params = handyman_engine::last_settings(&store, &step.kind).map_err(|error| error.to_string())?;
+        params.extend(step.params.clone());
+        let ticks = ticks_of(&params);
+        for (key, on) in [
+            ("cleanUpFirst", ticks.clean_up_first),
+            ("closeEverythingFirst", ticks.close_everything_first),
+        ] {
+            if step.params.get(key).and_then(Value::as_bool) != Some(on) {
+                step.params.insert(key.into(), on.into());
+                touched = true;
+            }
+        }
+    }
+    if touched {
+        save_task(&store, &state.modules, Some(task.id), &recipe, Timestamp::now())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// The run the box was watching ended: the box closes. Its result shows as a notification.
 pub fn finished(app: &AppHandle) {
     let state = app.state::<AppState>();
