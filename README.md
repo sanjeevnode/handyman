@@ -31,7 +31,9 @@ A small Windows app that keeps your PC tidy: it cleans junk files, clears old pr
 
 ## Try a test build
 
-Download the installer from the [latest release](https://github.com/sanjeevnode/handyman/releases/latest) and run it. Every push also builds one: open the latest run under **Actions** and download **handyman-setup**.
+- **The newest build from `main`:** [Handyman-main-setup.exe](https://github.com/sanjeevnode/handyman/releases/download/main-build/Handyman-main-setup.exe). It is rebuilt on every push to `main`.
+- **A numbered version:** see [Releases](https://github.com/sanjeevnode/handyman/releases).
+- **Any branch:** open its run under **Actions** and download **handyman-setup**.
 
 The installer is unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
 
@@ -76,20 +78,11 @@ cargo test --workspace
 
 You can also work on the screens in a normal browser with `npm run ui:dev` (http://localhost:1420). There they talk to a stand-in with a few sample tasks (`ui/src/lib/browser.ts`), and things that need the app, like Start with Windows, are turned off.
 
-## Making a release
+## CI and releases
 
-1. Change the version in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`.
-2. Merge to `main`. Then either open **Actions → Release → Run workflow** on `main`, or tag that commit and push the tag:
-
-```bash
-git tag v0.2.0
-```
-
-```bash
-git push origin v0.2.0
-```
-
-The **Release** workflow builds the installer on Windows, runs the tests, and publishes `Handyman-<version>-setup.exe` with its SHA-256 on the Releases page. Versions before 1.0 are marked as pre-releases. If the tag and the version don't match, it stops and says so.
+- **CI** (`.github/workflows/ci.yml`) runs on every branch and pull request: the UI build, formatting, clippy and tests on Linux, then clippy, tests and the installer on Windows. Each run keeps the installer as **handyman-setup**.
+- **Build and release** (`.github/workflows/build-and-release.yml`) runs on every push to `main`. It runs all of CI, then publishes the installer as the **Latest build from main** pre-release, replacing the one before.
+- **A new version** is released by the same workflow the first time it reaches `main`. Change the version in `Cargo.toml` (`[workspace.package]`), `app/tauri.conf.json` and `ui/package.json`, and merge that to `main`. It then publishes `Handyman-<version>-setup.exe` with its SHA-256 as release `v<version>`. Versions before 1.0 are marked as pre-releases. Pushing a tag such as `v0.3.0` does the same, if it matches the version.
 
 ## How the code is laid out
 

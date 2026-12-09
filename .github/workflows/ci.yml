@@ -1,16 +1,26 @@
 name: CI
 
+# Checks every branch and pull request: the UI build, formatting, lint and tests, and on
+# Windows the tests and the installer (kept as the handyman-setup download of each run).
+#
+# Pushes to main run this too, from the "Build and release" workflow, which then
+# publishes the installer.
+
 on:
   push:
+    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # The workflow name keeps this apart from the group of a workflow that calls this one.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a branch replaces its run. Main and tags always finish.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   CARGO_TERM_COLOR: always
