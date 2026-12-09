@@ -65,11 +65,15 @@ pub fn modules_list(state: State<'_, AppState>) -> Result<Vec<ModuleView>, Strin
 
 /// Turns a module on or off.
 #[tauri::command]
-pub fn set_module_on(state: State<'_, AppState>, id: String, on: bool) -> Result<(), String> {
+pub fn set_module_on(app: AppHandle, state: State<'_, AppState>, id: String, on: bool) -> Result<(), String> {
     if state.modules.get(&id).is_none() {
         return Err(format!("There is no module called \"{id}\"."));
     }
-    save_module_on(&lock(&state.store), &id, on).map_err(|err| err.to_string())
+    save_module_on(&lock(&state.store), &id, on).map_err(|err| err.to_string())?;
+    if id == "shortcuts" {
+        crate::shortcuts::sync(&app);
+    }
+    Ok(())
 }
 
 /// The user's never-touch list.

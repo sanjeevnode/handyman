@@ -10,6 +10,10 @@
 
 use serde::{Deserialize, Serialize};
 
+mod keys;
+
+pub use keys::Keys;
+
 /// The newest recipe format this build understands.
 pub const FORMAT: u32 = 1;
 
@@ -144,9 +148,20 @@ pub enum RecipeError {
     BadTime(String),
     #[error("a weekly task needs at least one day")]
     NoDays,
+    /// A keyboard shortcut that can't be used. The text is a whole sentence.
+    #[error("{0}")]
+    BadShortcut(String),
 }
 
 impl Recipe {
+    /// The task's keyboard shortcut, if it has one that can be used.
+    pub fn shortcut(&self) -> Option<Keys> {
+        self.when.iter().find_map(|trigger| match trigger {
+            Trigger::Shortcut { keys } => Keys::parse(keys).ok(),
+            _ => None,
+        })
+    }
+
     /// Reads and checks a recipe from JSON.
     pub fn from_json(text: &str) -> Result<Self, RecipeError> {
         let recipe: Recipe = serde_json::from_str(text)?;
@@ -177,13 +192,19 @@ impl Recipe {
             return Err(RecipeError::StepWithoutType);
         }
         for trigger in &self.when {
-            if let Trigger::Schedule(schedule) = trigger {
-                if schedule.clock().is_none() {
-                    return Err(RecipeError::BadTime(schedule.time.clone()));
+            match trigger {
+                Trigger::Schedule(schedule) => {
+                    if schedule.clock().is_none() {
+                        return Err(RecipeError::BadTime(schedule.time.clone()));
+                    }
+                    if schedule.repeat == Repeat::Weekly && schedule.days.is_empty() {
+                        return Err(RecipeError::NoDays);
+                    }
                 }
-                if schedule.repeat == Repeat::Weekly && schedule.days.is_empty() {
-                    return Err(RecipeError::NoDays);
+                Trigger::Shortcut { keys } => {
+                    Keys::parse(keys).map_err(RecipeError::BadShortcut)?;
                 }
+                _ => {}
             }
         }
         Ok(())

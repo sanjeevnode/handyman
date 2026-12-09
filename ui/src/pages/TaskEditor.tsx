@@ -2,6 +2,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Dialog } from '@/components/Dialog';
+import { KeyRecorder } from '@/components/KeyRecorder';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -24,7 +25,7 @@ const WHENS: WhenChoice[] = [
   { type: 'startup', label: 'When the PC starts' },
   { type: 'schedule', label: 'On a schedule' },
   { type: 'newFile', label: 'When a new file arrives in a folder', phase: 4 },
-  { type: 'shortcut', label: 'With a keyboard shortcut', phase: 5 },
+  { type: 'shortcut', label: 'With a keyboard shortcut' },
 ];
 
 export function TaskEditor({ taskId }: { taskId: number | null }) {
@@ -128,6 +129,9 @@ export function TaskEditor({ taskId }: { taskId: number | null }) {
                   {choice.label}
                   {choice.phase !== undefined && <span className="text-caption text-muted">Comes in phase {choice.phase}</span>}
                 </button>
+                {chosen && trigger.type === 'shortcut' && (
+                  <KeyRecorder keys={trigger.keys} onChange={(keys) => update({ when: [{ type: 'shortcut', keys }] })} />
+                )}
                 {chosen && trigger.type === 'schedule' && (
                   <ScheduleForm schedule={trigger} onChange={(schedule) => update({ when: [{ type: 'schedule', ...schedule }] })} />
                 )}

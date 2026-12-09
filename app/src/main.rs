@@ -1,4 +1,4 @@
-//! The Handyman app: the background part (tray, clock and task worker, and later the
+//! The Handyman app: the background part (tray, clock, task worker and keyboard
 //! shortcuts) and the window.
 //!
 //! The window is created when opened and destroyed when closed, so Handyman uses very
@@ -11,6 +11,7 @@
 mod clock;
 mod commands;
 mod machine;
+mod shortcuts;
 mod tasks;
 mod tray;
 mod worker;
@@ -20,7 +21,7 @@ use std::sync::Mutex;
 use handyman_engine::{RunRequest, startup_tasks};
 use handyman_module::Registry;
 use handyman_store::{Store, Timestamp};
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 
 use crate::worker::Worker;
 
@@ -37,6 +38,8 @@ pub struct AppState {
     pub modules: Registry,
     /// Runs tasks, one at a time.
     pub worker: Worker,
+    /// The keyboard shortcuts that run tasks.
+    pub shortcuts: shortcuts::Shortcuts,
 }
 
 fn main() {
@@ -47,6 +50,7 @@ fn main() {
             let _ = open_main_window(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![STARTED_BY_WINDOWS]),
@@ -68,7 +72,9 @@ fn main() {
                 store: Mutex::new(store),
                 modules: handyman_modules::registry(),
                 worker: Worker::start(app.handle().clone()),
+                shortcuts: shortcuts::Shortcuts::default(),
             });
+            shortcuts::sync(app.handle());
             let state = app.state::<AppState>();
             for task in at_startup {
                 state.worker.queue(RunRequest::new(task.task_id, task.started_by));
@@ -101,6 +107,8 @@ fn main() {
             tasks::runs_list,
             tasks::run_activity,
             tasks::activity_totals,
+            shortcuts::take_screen,
+            shortcuts::shortcuts_pause,
         ])
         .build(tauri::generate_context!())
         .expect("Handyman could not start");
@@ -137,6 +145,15 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Ok(hwnd) = window.hwnd() {
         handyman_win::square_corners(hwnd.0 as isize);
     }
+
+    // Recording keys in the task editor pauses the shortcuts. If the window closes part
+    // way through, bring them back.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            shortcuts::sync(&handle);
+        }
+    });
 
     window.set_focus()?;
     Ok(())

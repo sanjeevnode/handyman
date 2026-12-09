@@ -24,6 +24,7 @@ jiff.workspace = true
 serde.workspace = true
 tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2.8"
 tauri-plugin-single-instance = "2.5"
 

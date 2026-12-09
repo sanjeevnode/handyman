@@ -62,7 +62,7 @@ export function triggerText(trigger: Trigger): string {
     case 'newFile':
       return `When a new file arrives in ${trigger.folder}`;
     case 'shortcut':
-      return `With ${trigger.keys}`;
+      return trigger.keys.trim() ? `With ${trigger.keys.trim()}` : 'With a keyboard shortcut';
   }
 }
 

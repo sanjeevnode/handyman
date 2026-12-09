@@ -1,8 +1,9 @@
 import { Clock, House, ListChecks, SlidersHorizontal } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { SideNav } from '@/components/SideNav';
 import { TitleBar } from '@/components/TitleBar';
+import { api, onOpenScreen } from '@/lib/api';
 import { ModulesProvider, useModules } from '@/lib/modules';
 import { NavContext, type Route } from '@/lib/nav';
 import { UI_MODULES, type ModulePage } from '@/modules';
@@ -25,6 +26,13 @@ function Shell() {
   const { isOn } = useModules();
   const [route, setRoute] = useState<Route>({ page: 'home' });
   const nav = useMemo(() => ({ route, go: setRoute }), [route]);
+
+  // A keyboard shortcut can open the window on a screen, such as a task's preview.
+  useEffect(() => {
+    const open = () => void api.takeScreen().then((screen) => screen && setRoute(screen), () => {});
+    open();
+    return onOpenScreen(open);
+  }, []);
 
   const pages = [...CORE_FIRST, ...UI_MODULES.filter((m) => isOn(m.id)).flatMap((m) => m.pages), ...CORE_LAST];
 

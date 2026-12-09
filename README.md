@@ -2,11 +2,12 @@
 
 A small Windows app that keeps your PC tidy: it cleans junk files, clears old project build folders, sorts Downloads, closes everything and shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and anything that deletes shows you a preview first.
 
-**Status:** Phase 2, cleaning. Tasks run on a schedule or when Windows starts, and the four cleaning actions work. Developer cleaning (old project build folders) comes next, in phase 3.
+**Status:** Phase 2, cleaning. Tasks run on a schedule, when Windows starts or on a keyboard shortcut, and the four cleaning actions work. Developer cleaning (old project build folders) comes next, in phase 3.
 
 ## What works in this build
 
-- **Tasks.** Each task is When (a schedule, or when Windows starts) → If (plugged in, idle for N minutes, a drive low on space) → Do (one or more steps). Missed scheduled runs catch up. **Run now** works for any task.
+- **Tasks.** Each task is When (a schedule, when Windows starts, or a keyboard shortcut) → If (plugged in, idle for N minutes, a drive low on space) → Do (one or more steps). Missed scheduled runs catch up. **Run now** works for any task.
+- **Keyboard shortcuts for tasks.** In a task, pick **With a keyboard shortcut**, press **Record** and then the keys, such as Ctrl+Alt+1 (or type them). The shortcut works anywhere while Handyman is in the tray, even with the window closed. A task that needs a look first opens its preview; otherwise a notification says what it did. If another app already has those keys, the task says so.
 - **A preview before anything is deleted.** The first run of a task that deletes or moves files stops and shows the list, biggest first. Untick anything to keep it. Approve once and later runs go ahead by themselves.
 - **Cleaning:**
   - **Clear Temp folder:** deletes files in your Temp folder that are older than 2 days (you can change it). Files still in use are left, with the app that has them open.

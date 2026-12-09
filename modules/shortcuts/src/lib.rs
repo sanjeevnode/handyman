@@ -1,5 +1,6 @@
 //! Keyboard shortcuts: shortcuts that work anywhere, the quick menu and the confirmation
-//! box. Feature list section 1.7. Works from phase 5.
+//! box. Feature list section 1.7. A task's own shortcut works now (the app registers
+//! them); the ready-made shortcuts, the quick menu and the confirmation box come in phase 5.
 //!
 //! This module owns no task actions. It starts other modules' actions, so turning it off
 //! only turns off the shortcuts.
@@ -35,9 +36,10 @@ impl Module for Shortcuts {
         ModuleInfo {
             id: "shortcuts",
             name: "Keyboard shortcuts",
-            summary: "Shortcuts that work anywhere, even with the window closed, and the Win+Ctrl+Alt+H quick menu.",
+            summary: "Run any task with keys you pick, anywhere, even with the window closed. Ready-made shortcuts and the Win+Ctrl+Alt+H quick menu come in phase 5.",
             on_by_default: true,
-            phase: 5,
+            // Task shortcuts work from phase 2; the ready-made ones and the quick menu in phase 5.
+            phase: 2,
         }
     }
 

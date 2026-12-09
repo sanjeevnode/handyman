@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use handyman_module::{NeverTouch, Registry};
 use handyman_safety::same_path;
 use handyman_store::{Store, StoreError, TaskRow, Timestamp};
-use handyman_tasks::Recipe;
+use handyman_tasks::{Keys, Recipe, RecipeError, Trigger};
 
 use crate::{EngineError, Result};
 
@@ -108,7 +108,21 @@ pub fn save_task(
     recipe: &Recipe,
     now: Timestamp,
 ) -> Result<TaskRow> {
-    recipe.check().map_err(EngineError::Invalid)?;
+    let recipe = &with_tidy_shortcut(recipe);
+    recipe.check().map_err(|error| match error {
+        RecipeError::BadShortcut(why) => EngineError::Plan(why),
+        error => EngineError::Invalid(error),
+    })?;
+    if let Some(keys) = recipe.shortcut()
+        && let Some(other) = shortcut_tasks(store, false)?
+            .into_iter()
+            .find(|other| other.keys == keys && Some(other.task_id) != id)
+    {
+        return Err(EngineError::Plan(format!(
+            "{keys} already runs \"{}\". Pick other keys.",
+            other.name
+        )));
+    }
     registry.check_recipe(recipe, |_| true)?;
     let json = recipe.to_json()?;
     let id = match id {
@@ -124,6 +138,45 @@ pub fn save_task(
         }
     };
     store.task(id)?.ok_or(EngineError::NoTask(id))
+}
+
+/// The recipe with its shortcut written the one way Handyman writes it ("Ctrl+Alt+K"),
+/// so the same keys typed two ways are seen as the same.
+fn with_tidy_shortcut(recipe: &Recipe) -> Recipe {
+    let mut recipe = recipe.clone();
+    for trigger in &mut recipe.when {
+        if let Trigger::Shortcut { keys } = trigger
+            && let Ok(tidy) = Keys::parse(keys)
+        {
+            *keys = tidy.to_string();
+        }
+    }
+    recipe
+}
+
+/// A task that runs on a keyboard shortcut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutTask {
+    pub task_id: i64,
+    pub name: String,
+    pub keys: Keys,
+}
+
+/// The tasks with a keyboard shortcut: only those that are on, or all of them.
+pub fn shortcut_tasks(store: &Store, only_on: bool) -> Result<Vec<ShortcutTask>> {
+    Ok(store
+        .tasks()?
+        .into_iter()
+        .filter(|task| task.enabled || !only_on)
+        .filter_map(|task| {
+            let keys = Recipe::from_json(&task.recipe).ok()?.shortcut()?;
+            Some(ShortcutTask {
+                task_id: task.id,
+                name: task.name,
+                keys,
+            })
+        })
+        .collect())
 }
 
 /// Turns a task on or off, keeping the recipe's own `enabled` in step.
@@ -189,6 +242,48 @@ mod tests {
         let task = set_task_enabled(&store, task.id, false, now()).unwrap();
         assert!(!task.enabled);
         assert!(!Recipe::from_json(&task.recipe).unwrap().enabled);
+    }
+
+    #[test]
+    fn a_shortcut_is_saved_tidy_and_used_once() {
+        let (store, registry, dir) = setup();
+        let store = store.into_inner().unwrap();
+        let with_keys = |name: &str, keys: &str| {
+            let mut recipe = delete_files_recipe(&dir.path().display().to_string());
+            recipe.name = name.into();
+            recipe.when = vec![Trigger::Shortcut { keys: keys.into() }];
+            recipe
+        };
+        let first = save_task(&store, &registry, None, &with_keys("First", "alt+ctrl+k"), now()).unwrap();
+        assert!(first.recipe.contains("\"Ctrl+Alt+K\""));
+
+        let clash = save_task(&store, &registry, None, &with_keys("Second", "Ctrl+Alt+K"), now());
+        assert_eq!(
+            clash.unwrap_err().to_string(),
+            "Ctrl+Alt+K already runs \"First\". Pick other keys."
+        );
+        // Saving the first task again with its own keys is fine.
+        save_task(
+            &store,
+            &registry,
+            Some(first.id),
+            &with_keys("First", "Ctrl+Alt+K"),
+            now(),
+        )
+        .unwrap();
+
+        let bad = save_task(&store, &registry, None, &with_keys("Third", "K"), now());
+        assert!(bad.unwrap_err().to_string().contains("in the way of typing"));
+
+        let second = save_task(&store, &registry, None, &with_keys("Second", "Ctrl+Alt+L"), now()).unwrap();
+        set_task_enabled(&store, second.id, false, now()).unwrap();
+        let on: Vec<String> = shortcut_tasks(&store, true)
+            .unwrap()
+            .into_iter()
+            .map(|task| task.keys.to_string())
+            .collect();
+        assert_eq!(on, ["Ctrl+Alt+K"]);
+        assert_eq!(shortcut_tasks(&store, false).unwrap().len(), 2);
     }
 
     #[test]

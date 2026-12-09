@@ -26,8 +26,8 @@ pub use handyman_module::StopFlag;
 pub use plan::{Kept, PlannedStep, TaskPlan, plan_recipe};
 pub use run::{RunRequest, RunResult, Runner};
 pub use saved::{
-    add_never_touch, module_is_on, modules_on, never_touch_list, never_touch_rules, remove_never_touch, save_task,
-    set_module_on, set_task_enabled,
+    ShortcutTask, add_never_touch, module_is_on, modules_on, never_touch_list, never_touch_rules, remove_never_touch,
+    save_task, set_module_on, set_task_enabled, shortcut_tasks,
 };
 
 /// What started a run.

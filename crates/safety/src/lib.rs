@@ -504,7 +504,6 @@ mod tests {
         assert!(!is_partial_download(Path::new("partial")));
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn long_path_forms_read_plainly() {
         assert_eq!(plain_path(r"\\?\C:\Users\sam".into()), PathBuf::from(r"C:\Users\sam"));
@@ -523,6 +522,7 @@ mod tests {
         assert!(!same_path(Path::new(r"C:\Photos"), Path::new(r"C:\Photos\2024")));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn cloud_folders_are_found() {
         let roots = vec![PathBuf::from("/c/Users/sam/OneDrive")];

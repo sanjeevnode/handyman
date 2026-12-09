@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::AppState;
+use crate::shortcuts;
 
 type Answer<T> = Result<T, String>;
 
@@ -53,6 +54,7 @@ fn view(state: &AppState, store: &Store, task: TaskRow) -> Answer<TaskView> {
         }
         Err(error) => (None, Some(format!("This task can't be read: {error}."))),
     };
+    let problem = problem.or_else(|| task.enabled.then(|| state.shortcuts.problem(task.id)).flatten());
     let now = Timestamp::now().to_zoned_datetime(TimeZone::try_system().unwrap_or(TimeZone::UTC));
     let next_run = recipe
         .iter()
@@ -96,30 +98,31 @@ pub fn task_get(state: State<'_, AppState>, id: i64) -> Answer<TaskView> {
 
 /// Saves a task: new when `id` is missing, otherwise over the existing one.
 #[tauri::command]
-pub fn task_save(state: State<'_, AppState>, id: Option<i64>, recipe: Recipe) -> Answer<TaskView> {
-    let store = lock(&state.store);
-    let task = save_task(&store, &state.modules, id, &recipe, Timestamp::now()).map_err(text)?;
+pub fn task_save(app: AppHandle, state: State<'_, AppState>, id: Option<i64>, recipe: Recipe) -> Answer<TaskView> {
+    let task = save_task(&lock(&state.store), &state.modules, id, &recipe, Timestamp::now()).map_err(text)?;
     state.worker.previews().remove(&task.id);
-    view(&state, &store, task)
+    shortcuts::sync(&app);
+    view(&state, &lock(&state.store), task)
 }
 
 /// Deletes a task. Its runs stay in the activity log.
 #[tauri::command]
-pub fn task_delete(state: State<'_, AppState>, id: i64) -> Answer<()> {
+pub fn task_delete(app: AppHandle, state: State<'_, AppState>, id: i64) -> Answer<()> {
     if state.worker.busy_with(id) {
         return Err("This task is running. Stop it first.".into());
     }
     lock(&state.store).delete_task(id).map_err(text)?;
     state.worker.previews().remove(&id);
+    shortcuts::sync(&app);
     Ok(())
 }
 
 /// Turns a task on or off.
 #[tauri::command]
-pub fn task_set_enabled(state: State<'_, AppState>, id: i64, enabled: bool) -> Answer<TaskView> {
-    let store = lock(&state.store);
-    let task = set_task_enabled(&store, id, enabled, Timestamp::now()).map_err(text)?;
-    view(&state, &store, task)
+pub fn task_set_enabled(app: AppHandle, state: State<'_, AppState>, id: i64, enabled: bool) -> Answer<TaskView> {
+    let task = set_task_enabled(&lock(&state.store), id, enabled, Timestamp::now()).map_err(text)?;
+    shortcuts::sync(&app);
+    view(&state, &lock(&state.store), task)
 }
 
 /// The user's answer on the Preview screen.

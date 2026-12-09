@@ -63,7 +63,14 @@ export const MODULES: ModuleState[] = [
       { kind: 'closeApps', name: 'Close apps', release: 'v1', guard: 'confirm', needsAdmin: false },
     ],
   },
-  { id: 'shortcuts', name: 'Keyboard shortcuts', summary: 'Global shortcuts.', phase: 5, on: true, actions: [] },
+  {
+    id: 'shortcuts',
+    name: 'Keyboard shortcuts',
+    summary: 'Run any task with keys you pick, anywhere, even with the window closed. Ready-made shortcuts and the Win+Ctrl+Alt+H quick menu come in phase 5.',
+    phase: 2,
+    on: true,
+    actions: [],
+  },
   { id: 'ssh', name: 'SSH', summary: 'SSH keys and the agent.', phase: 6, on: true, actions: [] },
   {
     id: 'custom',
@@ -99,6 +106,14 @@ const recipes: Recipe[] = [
     when: [{ type: 'schedule', repeat: 'weekly', days: ['sat'], time: '10:00', catchUp: true }],
     if: [],
     do: [{ type: 'clearOldScreenshots', olderThanDays: 30 }],
+  },
+  {
+    format: 1,
+    name: 'Empty Recycle Bin',
+    enabled: true,
+    when: [{ type: 'shortcut', keys: 'Ctrl+Alt+E' }],
+    if: [],
+    do: [{ type: 'emptyRecycleBin' }],
   },
   {
     format: 1,
@@ -361,6 +376,10 @@ export async function call<T>(command: string, args: Record<string, unknown> = {
         if (at >= 0) neverTouch.splice(at, 1);
         return neverTouch;
       }
+      case 'take_screen':
+        return null;
+      case 'shortcuts_pause':
+        return null;
       default:
         throw `The browser stand-in doesn't know "${command}".`;
     }

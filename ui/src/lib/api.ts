@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 import * as browser from '@/lib/browser';
+import type { Route } from '@/lib/nav';
 import { inApp } from '@/lib/tauri';
 import type { ActivityRow, Kept, Recipe, RunResult, RunRow, TaskPlan, TaskView } from '@/lib/types';
 
@@ -27,6 +28,12 @@ export const api = {
   activity: (runId: number) => call<ActivityRow[]>('run_activity', { id: runId }),
   totals: () => call<{ freedThisMonth: number }>('activity_totals'),
   /** The never-touch list: folders and files Handyman never deletes or moves. */
+  shortcuts: {
+    /** Pauses the keyboard shortcuts while new keys are recorded, or brings them back. */
+    pause: (paused: boolean) => call<null>('shortcuts_pause', { paused }),
+  },
+  /** A screen a keyboard shortcut asked the window to show, such as a task's preview. */
+  takeScreen: () => call<Route | null>('take_screen'),
   neverTouch: {
     list: () => call<string[]>('never_touch_list'),
     add: (path: string) => call<string[]>('never_touch_add', { path }),
@@ -38,6 +45,13 @@ export const api = {
 export function onRunsChanged(callback: () => void): () => void {
   if (!inApp) return browser.subscribe(callback);
   const stop = listen('runs-changed', () => callback());
+  return () => void stop.then((unlisten) => unlisten());
+}
+
+/** Calls `callback` when a keyboard shortcut wants a screen shown. Returns a function that stops it. */
+export function onOpenScreen(callback: () => void): () => void {
+  if (!inApp) return () => {};
+  const stop = listen('open-screen', () => callback());
   return () => void stop.then((unlisten) => unlisten());
 }
 
