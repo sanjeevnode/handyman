@@ -312,16 +312,15 @@ fn wait_for(child: &mut std::process::Child, limit: Duration) -> std::io::Result
 /// GUIDs are written, so `{aa509086-5ca9-…}` starts with `0xaa509086`. Empty ones are left out.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn desktop_ids(list: &[u8]) -> Vec<u128> {
-    list.chunks_exact(16)
+    list.as_chunks::<16>()
+        .0
+        .iter()
         .map(|id| {
-            let part = |from: usize, to: usize| {
-                id[from..to]
-                    .iter()
-                    .rev()
-                    .fold(0u128, |sum, &byte| sum << 8 | u128::from(byte))
-            };
-            let tail = id[8..].iter().fold(0u128, |sum, &byte| sum << 8 | u128::from(byte));
-            part(0, 4) << 96 | part(4, 6) << 80 | part(6, 8) << 64 | tail
+            let [a, b, c, d, e, f, g, h, tail @ ..] = *id;
+            u128::from(u32::from_le_bytes([a, b, c, d])) << 96
+                | u128::from(u16::from_le_bytes([e, f])) << 80
+                | u128::from(u16::from_le_bytes([g, h])) << 64
+                | u128::from(u64::from_be_bytes(tail))
         })
         .filter(|&id| id != 0)
         .collect()
