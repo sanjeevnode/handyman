@@ -161,7 +161,7 @@ jobs:
 
           Download **Handyman-$VERSION-setup.exe** below and run it. It installs for your user only, so it doesn't ask for admin rights.
 
-          The installer isn't signed yet, so Windows SmartScreen may say it doesn't recognise it. Choose **More info**, then **Run anyway**. To check the download, compare its SHA-256 with the \`.sha256\` file.
+          The installer isn't signed yet: signing through the SignPath Foundation is being set up (see the README's code signing policy). Until then, Windows SmartScreen may say it doesn't recognise it. Choose **More info**, then **Run anyway**. To check the download, compare its SHA-256 with the \`.sha256\` file.
 
           Built from commit ${GITHUB_SHA::7}. See the README for what works in this build.
           EOF

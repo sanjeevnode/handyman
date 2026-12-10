@@ -4,6 +4,7 @@
 
 mod close;
 mod pc;
+mod vpn;
 
 use std::sync::Arc;
 
@@ -31,6 +32,14 @@ impl Power {
     pub fn with_pc(pc: Arc<dyn Pc>) -> Self {
         Power { pc }
     }
+}
+
+/// When Windows starts Handyman at sign-in: turns Netskope Client back on if Close
+/// everything turned it off before the restart. What to tell the user, if that didn't work.
+/// It can take a couple of minutes while Netskope's service starts, so run it on its own
+/// thread.
+pub fn after_sign_in() -> Option<String> {
+    vpn::after_sign_in(&ThisPc)
 }
 
 impl Default for Power {

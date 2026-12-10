@@ -1,41 +1,52 @@
 # Handyman
 
-A small Windows app that keeps your PC tidy: it cleans junk files, clears old project build folders, sorts Downloads, closes everything and shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and anything that deletes shows you a preview first.
+A free, open-source Windows app that keeps your PC tidy from the system tray. It clears junk files and old build folders, sorts your folders, closes everything when you stop for the day, shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and it runs in the background with the window closed.
 
-**Status:** Phase 2, cleaning. Tasks run on a schedule, when Windows starts or on a keyboard shortcut, and the four cleaning actions work. Developer cleaning (old project build folders) comes next, in phase 3.
+## What it does
 
-## What works in this build
-
-- **Tasks.** Each task is When (a schedule, when Windows starts, or a keyboard shortcut) → If (plugged in, idle for N minutes, a drive low on space) → Do (one or more steps). Missed scheduled runs catch up. **Run now** works for any task.
-- **Keyboard shortcuts for tasks.** In a task, pick **With a keyboard shortcut**, press **Record** and then the keys, such as Ctrl+Alt+1 (or type them). The shortcut works anywhere while Handyman is in the tray, even with the window closed. A task that needs a look first opens its preview; otherwise a notification says what it did. If another app already has those keys, the task says so.
-- **A preview before anything is deleted.** The first run of a task that deletes or moves files stops and shows the list, biggest first. Untick anything to keep it. Approve once and later runs go ahead by themselves.
-- **Cleaning:**
-  - **Clear Temp folder:** deletes files in your Temp folder that are older than 2 days (you can change it). Files still in use are left, with the app that has them open.
-  - **Empty Recycle Bin:** everything, or only what was deleted more than N days ago.
-  - **Clear old screenshots:** sends screenshots older than 30 days from Pictures\Screenshots (and any folders you add) to the Recycle Bin. Only files with a screenshot's own name are touched, so a screenshot you renamed stays.
-  - **Clear old Downloads:** sends installers, archives, disk images and torrents older than 30 days to the Recycle Bin. You pick which kinds.
-- **Safety rules, always on:**
-  - Windows' own folders, Program Files, the top of a drive and your user folder itself are never touched.
-  - Your own **Never touch** list is in Settings, and each item in a preview has a **Never touch** button.
-  - Files changed in the last 2 minutes, or still downloading, are left.
-  - OneDrive files that are only in the cloud are left. A warning shows when screenshots or Downloads are in OneDrive, because the Recycle Bin there deletes them on your other devices too.
-  - Shortcuts and links are removed as links; Handyman never follows them into another folder.
-  - A run that would remove over 20 GB, or five times more than last time, waits for you to look first, even if you approved the task.
-  - Anything picked for the preview is checked again just before it is deleted, and left if it changed.
+- **Tasks that run by themselves.** When: on a schedule, at sign-in, when a new file lands in a folder, or on a keyboard shortcut that works with the window closed. If: plugged in, idle for a while, a drive low on space and more. Do: one or more steps. Ready-made tasks cover the usual chores, and the first-run setup turns on the ones you pick. Missed scheduled runs catch up, and a run that starts on its own ends with a short notification.
+- **Cleaning:** your Temp folder, Windows' own Temp folder (after Windows asks for administrator rights), the Recycle Bin, old screenshots and old Downloads.
+- **Developer cleaning:** build folders of projects you haven't touched for a while, old Gradle versions and caches, and package manager caches.
+- **Organising:** sort Downloads, the Desktop and any folder by type, and screenshots by month, as files arrive if you like. Moves can be undone from Activity.
+- **Power and apps:** Close everything closes your apps the polite way, like clicking their X, then the background programs on your list and developer tools (WSL, Docker Desktop, Gradle daemons), and turns off VPNs last. Shut down, restart, sleep, hibernate, lock and sign out, with a shutdown timer, a quick menu and Free up memory. Anything that ends your work asks first.
+- **SSH helpers:** set up your GitHub SSH key, and add servers from a `.pem` file so you can connect by a short name.
+- **Your own tasks**, built from the same parts, including running a command. Export a task as a small file and import it on another PC, or back up every task and setting at once.
+- **Desktop and Start menu icons** for any task, which you can pin.
 - **Activity:** what ran, what started it, and every item done, skipped or failed, with the reason.
-- **Tray icon.** Closing the window keeps Handyman running in the tray. Quit is in the tray menu.
-- **Start with Windows** (off by default; turn it on in Settings). It then starts quietly in the tray.
-- **One copy at a time.** Opening Handyman again just shows the window.
-- **Local database** (`handyman.db` in your app data folder). Nothing leaves your PC.
-- **Seven modules** you can turn on or off in Settings. Turning one off hides its screens and pauses tasks that use it.
 
-## Try a test build
+### Safe by default
 
-- **The newest version:** [latest release](https://github.com/sanjeevnode/handyman/releases/latest). Every push to `main` makes a new one, so this is always what `main` holds.
-- **An older version:** see [Releases](https://github.com/sanjeevnode/handyman/releases).
-- **Any branch:** open its run under **Actions** and download **handyman-setup**.
+- Windows' own folders, Program Files, the top of a drive and your user folder itself are never touched, and neither is anything on your own **Never touch** list.
+- Your own files, such as screenshots and Downloads, go to the Recycle Bin.
+- Files changed in the last 2 minutes, or still downloading, are left. OneDrive files that are only in the cloud are left too.
+- Shortcuts and links are removed as links; Handyman never follows them into another folder.
+- A run that would remove much more than usual waits for you to check it first.
+- Apps are never force-closed without asking. Windows' own parts and security software are never closed.
 
-The installer is unsigned for now, so Windows SmartScreen may warn you: choose **More info → Run anyway**.
+## Download
+
+Get the newest installer from the [latest release](https://github.com/sanjeevnode/handyman/releases/latest): `Handyman-<version>-setup.exe`, with its SHA-256 checksum next to it. It installs for your user only, so it doesn't ask for admin rights. Older versions are under [Releases](https://github.com/sanjeevnode/handyman/releases). Windows 10 and 11.
+
+Handyman's installers are signed through the [SignPath Foundation](https://signpath.org/) (see the code signing policy below). Signing is being set up: until the first signed release, Windows SmartScreen may warn you about the installer. Choose **More info**, then **Run anyway**.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers and reviewers:** [sanjeevnode](https://github.com/sanjeevnode)
+- **Approvers:** [sanjeevnode](https://github.com/sanjeevnode)
+
+Only installers built from this repository's own source by its GitHub Actions workflow are signed, and every signed release is approved by hand.
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+- Your tasks, settings and activity stay in a database on your PC (`handyman.db` in your app data folder). There is no account, no telemetry and no cloud service.
+- The update check is off unless you turn it on, in setup or in Settings. Then, once a day, it asks GitHub for the version number of the latest release.
+- The SSH helpers connect to a server only when you ask, to read its key or to test the connection, and open GitHub's "add SSH key" page in your browser when you ask.
+- A task that runs a command you wrote does whatever that command does.
+- Export diagnostics saves a file on your PC. Nothing is sent anywhere.
 
 ## Build it yourself (Windows)
 
@@ -103,19 +114,19 @@ crates/          the shared core, always on
   tasks/         When → If → Do recipes (steps name an action a module owns)
   engine/        runs tasks: conditions, plan, preview, act, activity log
   scheduler/     when schedules are due, and catching up on missed runs
-  ops/           delete for good, the Recycle Bin (move and power come later)
+  ops/           delete for good, the Recycle Bin, moving files
   safety/        never-touch, the big-change check, recent, partial and cloud files
-  scan/          folder sizes (project detection comes in phase 3)
+  scan/          folder sizes and the newest change in a folder
   store/         SQLite: tasks, runs, activity, undo, settings
   win/           small, safe wrappers around Windows APIs
 modules/         one crate per feature area
-  cleaning/      Temp, Recycle Bin, old screenshots and Downloads   (works)
-  dev-cleaning/  project build folders, Gradle, package caches     (phase 3)
-  organising/    sorting Downloads, Desktop and any folder          (phase 4)
-  power/         shut down, close everything, timer, free up memory (phase 5)
-  shortcuts/     global shortcuts, quick menu, confirmation box     (phase 5)
-  ssh/           GitHub key and servers from PEM files              (phase 6)
-  custom/        build your own task, run a command                 (phase 7)
+  cleaning/      Temp, Recycle Bin, old screenshots and Downloads
+  dev-cleaning/  project build folders, Gradle, package caches
+  organising/    sorting Downloads, Desktop and any folder
+  power/         shut down, close everything, VPNs
+  shortcuts/     global shortcuts, quick menu, confirmation box
+  ssh/           GitHub key and servers from PEM files
+  custom/        build your own task, run a command
   all/           the list of modules in this build
 app/             the Tauri app: tray, window, commands
 ui/              the React interface

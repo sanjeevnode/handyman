@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use handyman_win::{OpenApp, PowerOff, Program};
+pub use handyman_win::{NetworkAdapter, OpenApp, PowerOff, Program};
 
 pub trait Pc: Send + Sync {
     fn open_apps(&self) -> Vec<OpenApp>;
@@ -16,10 +16,18 @@ pub trait Pc: Send + Sync {
     fn force_close(&self, pid: u32) -> std::io::Result<()>;
     /// A program's own name from its file, such as "Slack" for slack.exe.
     fn program_name(&self, path: &Path) -> Option<String>;
+    /// Windows' own VPN connections, by name.
     fn vpn_connections(&self) -> Vec<String>;
     fn disconnect_vpn(&self, name: &str) -> bool;
+    fn network_adapters(&self) -> Vec<NetworkAdapter>;
     /// Runs a program quietly and waits up to `limit`. Whether it ended well.
     fn run(&self, program: &Path, args: &[&str], limit: Duration) -> std::io::Result<bool>;
+    /// Runs a program quietly and returns what it printed, or `None` if it took longer
+    /// than `limit`.
+    fn run_for_output(&self, program: &Path, args: &[&str], limit: Duration) -> std::io::Result<Option<String>>;
+    /// Keeps a note across restarts, such as "Handyman turned Netskope off", or drops it.
+    fn remember(&self, note: &str, keep: bool);
+    fn remembers(&self, note: &str) -> bool;
     fn exists(&self, path: &Path) -> bool;
     fn power_off(&self, how: PowerOff) -> std::io::Result<()>;
     fn suspend(&self, hibernate: bool) -> std::io::Result<()>;
@@ -65,8 +73,26 @@ impl Pc for ThisPc {
     fn disconnect_vpn(&self, name: &str) -> bool {
         handyman_win::disconnect_vpn(name)
     }
+    fn network_adapters(&self) -> Vec<NetworkAdapter> {
+        handyman_win::network_adapters()
+    }
     fn run(&self, program: &Path, args: &[&str], limit: Duration) -> std::io::Result<bool> {
         handyman_win::run_quietly(program, args, limit)
+    }
+    fn run_for_output(&self, program: &Path, args: &[&str], limit: Duration) -> std::io::Result<Option<String>> {
+        handyman_win::run_for_output(program, args, limit)
+    }
+    fn remember(&self, note: &str, keep: bool) {
+        // A note that can't be written only means Handyman forgets to turn something back on.
+        let file = notes_folder().join(note);
+        if keep {
+            let _ = std::fs::create_dir_all(notes_folder()).and_then(|()| std::fs::write(&file, b""));
+        } else {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+    fn remembers(&self, note: &str) -> bool {
+        notes_folder().join(note).exists()
     }
     fn exists(&self, path: &Path) -> bool {
         path.exists()
@@ -88,4 +114,13 @@ impl Pc for ThisPc {
 /// A folder from an environment variable, such as `ProgramFiles`, or its usual place.
 pub fn env_folder(name: &str, usual: &str) -> PathBuf {
     std::env::var_os(name).map_or_else(|| PathBuf::from(usual), PathBuf::from)
+}
+
+/// Where the power module keeps its notes: Handyman's folder in the user's local app data,
+/// which stays on this PC.
+fn notes_folder() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("com.sanjeevnode.handyman")
+        .join("notes")
 }

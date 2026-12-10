@@ -194,15 +194,78 @@ pub fn disconnect_vpn(name: &str) -> bool {
     }
 }
 
+/// A network adapter, as Windows lists it. Close everything looks through these for VPN
+/// tunnels, so it sees a VPN even when Handyman has no command for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkAdapter {
+    /// Its name under Network Connections, such as "Ethernet 3".
+    pub name: String,
+    /// The driver's description, such as "Cisco Secure Client Virtual Miniport Adapter".
+    pub description: String,
+    /// The interface type Windows gives it: 6 is Ethernet, 23 a dial-up or VPN link (PPP),
+    /// 53 a virtual adapter and 131 a tunnel.
+    pub kind: u32,
+    /// It is up and has an address that carries traffic, see [`carries_traffic`].
+    pub connected: bool,
+}
+
+/// The PC's network adapters. Empty on other systems.
+pub fn network_adapters() -> Vec<NetworkAdapter> {
+    #[cfg(windows)]
+    return imp::network_adapters();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+/// Whether an adapter with this address carries traffic. Windows gives an adapter with no
+/// network a link-local address (169.254.x.x or fe80::), and some VPN apps keep their
+/// adapter up with no address at all while they are off.
+pub fn carries_traffic(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(v4) => !(v4.is_link_local() || v4.is_loopback() || v4.is_unspecified()),
+        std::net::IpAddr::V6(v6) => {
+            let link_local = v6.segments()[0] & 0xffc0 == 0xfe80;
+            !(link_local || v6.is_loopback() || v6.is_unspecified())
+        }
+    }
+}
+
 /// Runs a program without a console window and waits for it, up to `limit`. Returns
 /// whether it ended well; a program still going at the limit is left running.
 pub fn run_quietly(program: &std::path::Path, args: &[&str], limit: Duration) -> std::io::Result<bool> {
-    let mut command = std::process::Command::new(program);
+    let mut command = quiet_command(program, args);
     command
-        .args(args)
-        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    let mut child = command.spawn()?;
+    Ok(wait_for(&mut child, limit)?.is_some_and(|status| status.success()))
+}
+
+/// Runs a program with no window and returns what it printed, its output and then its
+/// errors. `None` when it was still running after `limit`: it is then ended.
+pub fn run_for_output(program: &std::path::Path, args: &[&str], limit: Duration) -> std::io::Result<Option<String>> {
+    let mut command = quiet_command(program, args);
+    command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn()?;
+    let output = drain(child.stdout.take());
+    let errors = drain(child.stderr.take());
+    if wait_for(&mut child, limit)?.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(None);
+    }
+    // A program it started may still hold the pipes open, so don't wait long for the rest.
+    let rest = |pipe: std::sync::mpsc::Receiver<Vec<u8>>| pipe.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let mut text = rest(output);
+    text.extend(rest(errors));
+    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+}
+
+fn quiet_command(program: &std::path::Path, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command.args(args).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -210,14 +273,32 @@ pub fn run_quietly(program: &std::path::Path, args: &[&str], limit: Duration) ->
         const NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(NO_WINDOW);
     }
-    let mut child = command.spawn()?;
+    command
+}
+
+/// Reads a pipe to its end on its own thread, so a program that prints a lot never waits
+/// for us while we wait for it.
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut text);
+        }
+        let _ = send.send(text);
+    });
+    receive
+}
+
+/// How the program ended, or `None` if it is still running after `limit`.
+fn wait_for(child: &mut std::process::Child, limit: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
     let started = std::time::Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status.success());
+            return Ok(Some(status));
         }
         if started.elapsed() >= limit {
-            return Ok(false);
+            return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -626,6 +707,89 @@ mod imp {
         };
         // SAFETY: the handle came from RasEnumConnectionsW just now.
         unsafe { RasHangUpW(handle) == 0 }
+    }
+
+    pub fn network_adapters() -> Vec<super::NetworkAdapter> {
+        use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
+        use windows::Win32::NetworkManagement::IpHelper::{
+            GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
+            IP_ADAPTER_ADDRESSES_LH,
+        };
+        use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+        use windows::Win32::Networking::WinSock::AF_UNSPEC;
+
+        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        let mut bytes = 16 * 1024u32;
+        // The list can grow between asking its size and reading it, so try a few times.
+        for _ in 0..3 {
+            // u64s keep the buffer aligned for the structures Windows writes into it.
+            let mut buffer = vec![0u64; (bytes as usize).div_ceil(8)];
+            let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+            // SAFETY: `buffer` holds `bytes` bytes; Windows says so if that is too few.
+            let status = unsafe { GetAdaptersAddresses(u32::from(AF_UNSPEC.0), flags, None, Some(first), &mut bytes) };
+            if status == ERROR_BUFFER_OVERFLOW.0 {
+                continue;
+            }
+            if status != 0 {
+                return Vec::new();
+            }
+            let mut adapters = Vec::new();
+            let mut next = first.cast_const();
+            while !next.is_null() {
+                // SAFETY: each entry, and the list it points to next, is inside `buffer`.
+                let adapter = unsafe { &*next };
+                let text = |text: windows::core::PWSTR| {
+                    // SAFETY: Windows fills the names in with null-terminated text.
+                    (!text.is_null()).then(|| unsafe { text.to_string() }.unwrap_or_default())
+                };
+                let name = text(adapter.FriendlyName).unwrap_or_default();
+                let description = text(adapter.Description).unwrap_or_default();
+                let connected = adapter.OperStatus == IfOperStatusUp && addresses(adapter).any(super::carries_traffic);
+                adapters.push(super::NetworkAdapter {
+                    name,
+                    description,
+                    kind: adapter.IfType,
+                    connected,
+                });
+                next = adapter.Next;
+            }
+            return adapters;
+        }
+        Vec::new()
+    }
+
+    /// The IPv4 and IPv6 addresses of an adapter from GetAdaptersAddresses.
+    fn addresses(
+        adapter: &windows::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH,
+    ) -> impl Iterator<Item = std::net::IpAddr> + '_ {
+        use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+        let mut next = adapter.FirstUnicastAddress.cast_const();
+        std::iter::from_fn(move || {
+            while !next.is_null() {
+                // SAFETY: the list lives in the same buffer as the adapter.
+                let entry = unsafe { &*next };
+                next = entry.Next;
+                let socket = entry.Address.lpSockaddr;
+                if socket.is_null() {
+                    continue;
+                }
+                // SAFETY: lpSockaddr points to a socket address of the family it names, and
+                // iSockaddrLength says how long it is.
+                let family = unsafe { (*socket).sa_family };
+                let length = entry.Address.iSockaddrLength as usize;
+                if family == AF_INET && length >= size_of::<SOCKADDR_IN>() {
+                    // SAFETY: an AF_INET address is a SOCKADDR_IN, as long as checked above.
+                    let bytes = unsafe { (*socket.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr }.to_ne_bytes();
+                    return Some(std::net::IpAddr::from(bytes));
+                }
+                if family == AF_INET6 && length >= size_of::<SOCKADDR_IN6>() {
+                    // SAFETY: an AF_INET6 address is a SOCKADDR_IN6, as long as checked above.
+                    let bytes = unsafe { (*socket.cast::<SOCKADDR_IN6>()).sin6_addr.u.Byte };
+                    return Some(std::net::IpAddr::from(bytes));
+                }
+            }
+            None
+        })
     }
 
     pub fn lock() -> std::io::Result<()> {

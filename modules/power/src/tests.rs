@@ -6,6 +6,8 @@ use handyman_module::{AppLists, NeverTouch, Prompt, StopFlag, Stuck, Unseen};
 
 use super::*;
 use crate::close::{APPS, BACKGROUND, DEV_TOOLS, VPN};
+use crate::pc::NetworkAdapter;
+use crate::vpn::{NETSKOPE, NETSKOPE_OFF, client_status};
 
 /// A pretend PC. Every change is written to `log`, so tests can check the order.
 #[derive(Default)]
@@ -17,6 +19,14 @@ struct FakePc {
     /// Programs that ignore a polite close.
     stubborn_programs: Vec<u32>,
     vpns: Vec<String>,
+    adapters: Mutex<Vec<NetworkAdapter>>,
+    /// Adapters that stay connected whatever their app is told.
+    stubborn_adapters: Vec<String>,
+    /// Netskope Client: on, off, or not installed.
+    netskope: Mutex<Option<bool>>,
+    /// What stops Netskope Client turning off: "locked" or "password".
+    netskope_lock: Option<&'static str>,
+    notes: Mutex<Vec<String>>,
     files: Vec<PathBuf>,
     hibernate: bool,
     closed: Mutex<Vec<isize>>,
@@ -95,11 +105,62 @@ impl Pc for FakePc {
         self.note(format!("hang up {name}"));
         true
     }
+    fn network_adapters(&self) -> Vec<NetworkAdapter> {
+        self.adapters.lock().unwrap().clone()
+    }
     fn run(&self, program: &Path, args: &[&str], _limit: Duration) -> std::io::Result<bool> {
         let path = program.to_string_lossy();
         let file = path.rsplit(['\\', '/']).next().unwrap_or_default();
-        self.note(format!("run {file} {}", args.first().unwrap_or(&"")));
+        self.note(format!("run {file} {}", args.last().unwrap_or(&"")));
+        // A VPN app's command takes its adapter down.
+        let word = match file {
+            "tailscale.exe" => "tailscale",
+            "vpncli.exe" => "cisco",
+            "warp-cli.exe" => "cloudflare",
+            "openvpn-gui.exe" => "tap-windows",
+            _ => return Ok(true),
+        };
+        for adapter in self.adapters.lock().unwrap().iter_mut() {
+            if adapter.description.to_lowercase().contains(word) && !self.stubborn_adapters.contains(&adapter.name) {
+                adapter.connected = false;
+            }
+        }
         Ok(true)
+    }
+    fn run_for_output(&self, program: &Path, args: &[&str], _limit: Duration) -> std::io::Result<Option<String>> {
+        assert!(program.ends_with(r"Netskope\STAgent\nsdiag.exe") || program.ends_with("nsdiag.exe"));
+        self.note(format!("nsdiag {}", args.join(" ")));
+        let mut on = self.netskope.lock().unwrap();
+        let said = match (args, self.netskope_lock) {
+            (["-f"], _) => match *on {
+                Some(true) => "Client status:: enable.\r\nTunnel status:: NSTUNNEL_CONNECTED.\r\n",
+                Some(false) => "Client status:: disable.\r\nTunnel status:: NSTUNNEL_DISCONNECTED.\r\n",
+                None => "",
+            },
+            // Waiting for a password nobody types.
+            (["-t", "disable"], Some("password")) => return Ok(None),
+            (["-t", "disable"], Some(_)) => "Client disable is not allowed.",
+            (["-t", "disable"], None) => {
+                *on = Some(false);
+                "Enable/disable client successful"
+            }
+            (["-t", "enable"], _) => {
+                *on = Some(true);
+                "Enable/disable client successful"
+            }
+            _ => "",
+        };
+        Ok(Some(said.into()))
+    }
+    fn remember(&self, note: &str, keep: bool) {
+        let mut notes = self.notes.lock().unwrap();
+        notes.retain(|kept| kept != note);
+        if keep {
+            notes.push(note.into());
+        }
+    }
+    fn remembers(&self, note: &str) -> bool {
+        self.notes.lock().unwrap().iter().any(|kept| kept == note)
     }
     fn exists(&self, path: &Path) -> bool {
         self.files.iter().any(|file| file == path)
@@ -594,4 +655,175 @@ fn names_match_programs_and_apps() {
     assert!(names("google chrome", "chrome.exe", "Google Chrome"));
     assert!(!names("", "slack.exe", ""));
     assert!(!names("slac", "slack.exe", ""));
+}
+
+/// Program Files may be elsewhere on the machine running the tests.
+fn program_files(x86: bool, rest: &str) -> PathBuf {
+    let (name, usual) = if x86 {
+        ("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    } else {
+        ("ProgramFiles", r"C:\Program Files")
+    };
+    std::env::var_os(name)
+        .map_or_else(|| PathBuf::from(usual), PathBuf::from)
+        .join(rest)
+}
+
+fn adapter(name: &str, description: &str, kind: u32, connected: bool) -> NetworkAdapter {
+    NetworkAdapter {
+        name: name.into(),
+        description: description.into(),
+        kind,
+        connected,
+    }
+}
+
+fn vpn_outcomes(pc: &Arc<FakePc>, lists: &AppLists) -> (StepPlan, Vec<(String, ItemOutcome)>) {
+    run(
+        pc,
+        r#"{"type":"closeEverything","wsl":false,"docker":false,"gradle":false}"#,
+        lists,
+        &Unseen,
+        &StopFlag::new(),
+    )
+}
+
+const CISCO_ADAPTER: &str = "Cisco Secure Client Virtual Miniport Adapter for Windows x64";
+
+#[test]
+fn a_vpn_app_is_found_by_its_adapter_and_checked_after() {
+    // Cisco's window isn't open, but its connection is up.
+    let pc = Arc::new(FakePc {
+        adapters: Mutex::new(vec![adapter("Ethernet 4", CISCO_ADAPTER, 6, true)]),
+        files: vec![program_files(true, r"Cisco\Cisco Secure Client\vpncli.exe")],
+        ..FakePc::default()
+    });
+    let (plan, outcomes) = vpn_outcomes(&pc, &AppLists::default());
+    assert_eq!(groups(&plan), [(VPN, "Cisco Secure Client")]);
+    assert_eq!(outcomes[0].1, ItemOutcome::Done { freed: 0 });
+    assert!(pc.log().contains(&"run vpncli.exe disconnect".to_string()));
+}
+
+#[test]
+fn a_vpn_that_stays_connected_is_said() {
+    let pc = Arc::new(FakePc {
+        adapters: Mutex::new(vec![adapter("Ethernet 4", CISCO_ADAPTER, 6, true)]),
+        stubborn_adapters: vec!["Ethernet 4".into()],
+        files: vec![program_files(true, r"Cisco\Cisco Secure Client\vpncli.exe")],
+        ..FakePc::default()
+    });
+    let (_, outcomes) = vpn_outcomes(&pc, &AppLists::default());
+    let ItemOutcome::Skipped(why) = &outcomes[0].1 else {
+        panic!("{outcomes:?}")
+    };
+    assert!(why.contains("still connected"), "{why}");
+}
+
+#[test]
+fn vpns_handyman_cant_turn_off_are_named_and_other_adapters_left_out() {
+    let pc = Arc::new(FakePc {
+        vpns: vec!["Work VPN".into()],
+        adapters: Mutex::new(vec![
+            // Windows' own VPN, already in the plan by name.
+            adapter("Work VPN", "Work VPN", 23, true),
+            adapter("Ethernet 2", "PANGP Virtual Ethernet Adapter Secure", 6, true),
+            adapter("Ethernet 5", "Wintun Userspace Tunnel", 53, true),
+            adapter("Ethernet 6", "Fortinet SSL VPN Virtual Ethernet Adapter", 6, false),
+            adapter("vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter", 6, true),
+            adapter(
+                "Teredo Tunneling Pseudo-Interface",
+                "Microsoft Teredo Tunneling Adapter",
+                131,
+                true,
+            ),
+            adapter("Wi-Fi", "Intel(R) Wi-Fi 6E AX211 160MHz", 71, true),
+        ]),
+        ..FakePc::default()
+    });
+    let (plan, outcomes) = vpn_outcomes(&pc, &AppLists::default());
+    assert_eq!(groups(&plan), [(VPN, "Work VPN")]);
+    assert_eq!(outcomes.len(), 1);
+    let why: Vec<&str> = plan.skipped.iter().map(|skipped| skipped.why.as_str()).collect();
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(why[0].starts_with("GlobalProtect is connected. Handyman can't turn it off"));
+    assert!(why[1].contains("Ethernet 5 (Wintun Userspace Tunnel)"));
+}
+
+#[test]
+fn a_vpn_on_the_never_close_list_stays_on() {
+    let pc = Arc::new(FakePc {
+        programs: vec![program("tailscale-ipn.exe", 60)],
+        adapters: Mutex::new(vec![adapter("Tailscale", "Tailscale Tunnel", 53, true)]),
+        files: vec![program_files(false, r"Tailscale\tailscale.exe")],
+        ..FakePc::default()
+    });
+    let (plan, _) = vpn_outcomes(&pc, &lists(&["Tailscale"], &[]));
+    assert!(plan.items.is_empty());
+    assert!(plan.skipped[0].why.contains("never-close list"));
+}
+
+fn netskope_pc(on: bool, lock: Option<&'static str>) -> Arc<FakePc> {
+    Arc::new(FakePc {
+        programs: vec![program("stagentsvc.exe", 80), program("stagentui.exe", 81)],
+        netskope: Mutex::new(Some(on)),
+        netskope_lock: lock,
+        files: vec![program_files(false, r"Netskope\STAgent\nsdiag.exe")],
+        ..FakePc::default()
+    })
+}
+
+#[test]
+fn netskope_is_turned_off_and_back_on_after_the_restart() {
+    let pc = netskope_pc(true, None);
+    let (plan, outcomes) = vpn_outcomes(&pc, &AppLists::default());
+    assert_eq!(groups(&plan), [(VPN, NETSKOPE)]);
+    assert_eq!(outcomes[0].1, ItemOutcome::Done { freed: 0 });
+    assert_eq!(*pc.netskope.lock().unwrap(), Some(false));
+    assert!(pc.remembers(NETSKOPE_OFF));
+
+    // At the next sign-in, Handyman turns it back on, once.
+    assert_eq!(crate::vpn::after_sign_in(pc.as_ref()), None);
+    assert_eq!(*pc.netskope.lock().unwrap(), Some(true));
+    assert!(!pc.remembers(NETSKOPE_OFF));
+    let before = pc.log().len();
+    assert_eq!(crate::vpn::after_sign_in(pc.as_ref()), None);
+    assert_eq!(pc.log().len(), before);
+}
+
+#[test]
+fn netskope_turned_off_by_you_stays_off() {
+    let pc = netskope_pc(false, None);
+    let (plan, _) = vpn_outcomes(&pc, &AppLists::default());
+    assert!(plan.items.is_empty() && plan.skipped.is_empty());
+    // Handyman didn't turn it off, so it doesn't turn it back on.
+    assert_eq!(crate::vpn::after_sign_in(pc.as_ref()), None);
+    assert_eq!(*pc.netskope.lock().unwrap(), Some(false));
+}
+
+#[test]
+fn netskope_that_your_organisation_keeps_on_is_said() {
+    for (lock, words) in [
+        ("locked", "your organisation may not allow it"),
+        ("password", "wants a password"),
+    ] {
+        let pc = netskope_pc(true, Some(lock));
+        let (_, outcomes) = vpn_outcomes(&pc, &AppLists::default());
+        let ItemOutcome::Skipped(why) = &outcomes[0].1 else {
+            panic!("{outcomes:?}")
+        };
+        assert!(why.contains(words), "{why}");
+        assert_eq!(*pc.netskope.lock().unwrap(), Some(true));
+        assert!(!pc.remembers(NETSKOPE_OFF));
+    }
+}
+
+#[test]
+fn nsdiag_says_whether_netskope_is_on() {
+    assert_eq!(
+        client_status("Gateway:: gw.example\r\nClient status:: enable.\r\n"),
+        Some(true)
+    );
+    assert_eq!(client_status("client status ::disable."), Some(false));
+    assert_eq!(client_status("Tunnel status:: NSTUNNEL_CONNECTED."), None);
+    assert_eq!(client_status(""), None);
 }

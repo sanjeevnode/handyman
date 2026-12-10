@@ -342,6 +342,20 @@ fn run_startup_tasks(app: &AppHandle) {
         }
         Err(error) => log::warn!("Couldn't read the startup tasks: {error}"),
     }
+
+    // Close everything may have turned Netskope Client off before the restart.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(message) = handyman_mod_power::after_sign_in() {
+            use tauri_plugin_notification::NotificationExt;
+            let _ = app
+                .notification()
+                .builder()
+                .title("Netskope Client is still off")
+                .body(message)
+                .show();
+        }
+    });
 }
 
 /// Shows the main window, creating it if it was closed.

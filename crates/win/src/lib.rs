@@ -20,9 +20,9 @@ mod links;
 mod powershell;
 mod web;
 pub use apps::{
-    Memory, OpenApp, PowerOff, Program, ask_program_to_close, ask_to_close, can_hibernate, disconnect_vpn, force_close,
-    is_running, lock, memory, open_apps, power_off, program_name, programs, run_quietly, still_open, suspend,
-    vpn_connections,
+    Memory, NetworkAdapter, OpenApp, PowerOff, Program, ask_program_to_close, ask_to_close, can_hibernate,
+    carries_traffic, disconnect_vpn, force_close, is_running, lock, memory, network_adapters, open_apps, power_off,
+    program_name, programs, run_for_output, run_quietly, still_open, suspend, vpn_connections,
 };
 pub use links::{Link, make_link, set_app_id};
 pub use powershell::{AsAdmin, powershell_encoded, run_as_admin};
@@ -429,5 +429,52 @@ mod tests {
         for name in ["C", "C:", "c:\\", " c:/ "] {
             assert_eq!(drive_root(name), "C:\\");
         }
+    }
+
+    #[test]
+    fn only_real_addresses_mean_an_adapter_carries_traffic() {
+        let carries = |text: &str| carries_traffic(text.parse().unwrap());
+        for real in [
+            "10.8.0.6",
+            "100.101.102.103",
+            "192.168.1.20",
+            "fd7a:115c:a1e0::1",
+            "2001:db8::5",
+        ] {
+            assert!(carries(real), "{real}");
+        }
+        for none in [
+            "169.254.10.20",
+            "127.0.0.1",
+            "0.0.0.0",
+            "fe80::1",
+            "febf::1",
+            "::1",
+            "::",
+        ] {
+            assert!(!carries(none), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_program_s_output_is_read_and_a_slow_one_is_ended() {
+        #[cfg(windows)]
+        let (shell, say, wait) = (
+            "cmd",
+            ["/C", "echo said& echo oops 1>&2"],
+            ["/C", "ping -n 6 127.0.0.1 >NUL"],
+        );
+        #[cfg(not(windows))]
+        let (shell, say, wait) = ("sh", ["-c", "echo said; echo oops >&2"], ["-c", "sleep 5"]);
+        let said = run_for_output(Path::new(shell), &say, Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        assert!(said.contains("said") && said.contains("oops"), "{said}");
+        let started = std::time::Instant::now();
+        assert_eq!(
+            run_for_output(Path::new(shell), &wait, Duration::from_millis(300)).unwrap(),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }

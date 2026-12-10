@@ -9,6 +9,7 @@ use handyman_module::{AppLists, Change, ItemOutcome, PlanItem, SkippedItem, Step
 use serde::Deserialize;
 
 use crate::pc::{OpenApp, Pc, Program, env_folder};
+use crate::vpn;
 
 pub const APPS: &str = "Apps";
 pub const BACKGROUND: &str = "Background programs";
@@ -18,9 +19,6 @@ pub const VPN: &str = "VPN";
 pub const WSL: &str = "WSL";
 pub const DOCKER: &str = "Docker Desktop";
 pub const DAEMONS: &str = "Gradle and Kotlin daemons";
-pub const TAILSCALE: &str = "Tailscale";
-pub const OPENVPN: &str = "OpenVPN";
-pub const CISCO: &str = "Cisco Secure Client";
 
 /// How long apps get to close before the user is asked about them, as the feature list says.
 const APP_WAIT: Duration = Duration::from_secs(20);
@@ -101,7 +99,7 @@ pub fn names(wanted: &str, exe: &str, name: &str) -> bool {
     wanted == exe || wanted == bare || wanted.trim_end_matches(".exe") == bare || wanted == name.to_lowercase()
 }
 
-fn listed(list: &[String], exe: &str, name: &str) -> bool {
+pub(crate) fn listed(list: &[String], exe: &str, name: &str) -> bool {
     list.iter().any(|wanted| names(wanted, exe, name))
 }
 
@@ -118,7 +116,7 @@ fn exe_of(path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
-fn item(group: &str, path: Option<PathBuf>, name: &str) -> PlanItem {
+pub(crate) fn item(group: &str, path: Option<PathBuf>, name: &str) -> PlanItem {
     PlanItem {
         change: Change::CloseApp,
         path,
@@ -147,25 +145,6 @@ fn powershell() -> PathBuf {
     system32(r"WindowsPowerShell\v1.0\powershell.exe")
 }
 
-fn tailscale() -> PathBuf {
-    env_folder("ProgramFiles", r"C:\Program Files").join(r"Tailscale\tailscale.exe")
-}
-
-fn openvpn_gui() -> PathBuf {
-    env_folder("ProgramFiles", r"C:\Program Files").join(r"OpenVPN\bin\openvpn-gui.exe")
-}
-
-fn cisco_cli(pc: &dyn Pc) -> Option<PathBuf> {
-    let x86 = env_folder("ProgramFiles(x86)", r"C:\Program Files (x86)");
-    [
-        x86.join(r"Cisco\Cisco Secure Client\vpncli.exe"),
-        x86.join(r"Cisco\Cisco AnyConnect Secure Mobility Client\vpncli.exe"),
-    ]
-    .into_iter()
-    .find(|path| pc.exists(path))
-}
-
-/// The open apps Close everything would close, and those it leaves.
 fn apps_to_close(pc: &dyn Pc, lists: &AppLists) -> (Vec<OpenApp>, Vec<SkippedItem>) {
     let mut close = Vec::new();
     let mut leave = Vec::new();
@@ -187,7 +166,7 @@ fn apps_to_close(pc: &dyn Pc, lists: &AppLists) -> (Vec<OpenApp>, Vec<SkippedIte
 
 /// What Close everything would close right now.
 pub fn plan_everything(pc: &dyn Pc, switches: &Everything, lists: &AppLists) -> StepPlan {
-    let (apps, skipped) = apps_to_close(pc, lists);
+    let (apps, mut skipped) = apps_to_close(pc, lists);
     let mut items: Vec<PlanItem> = apps
         .iter()
         .map(|app| item(APPS, place(&app.path, &app.exe), &app.name))
@@ -223,20 +202,7 @@ pub fn plan_everything(pc: &dyn Pc, switches: &Everything, lists: &AppLists) -> 
     }
 
     if switches.vpns {
-        for name in pc.vpn_connections() {
-            items.push(item(VPN, None, &name));
-        }
-        if is_running("tailscale-ipn.exe") && pc.exists(&tailscale()) {
-            items.push(item(VPN, Some(tailscale()), TAILSCALE));
-        }
-        if is_running("openvpn-gui.exe") && pc.exists(&openvpn_gui()) {
-            items.push(item(VPN, Some(openvpn_gui()), OPENVPN));
-        }
-        if (is_running("vpnui.exe") || is_running("csc_ui.exe"))
-            && let Some(cli) = cisco_cli(pc)
-        {
-            items.push(item(VPN, Some(cli), CISCO));
-        }
+        vpn::plan(pc, &programs, lists, &mut items, &mut skipped);
     }
 
     StepPlan {
@@ -325,7 +291,7 @@ pub fn act(
             let outcome = match group {
                 BACKGROUND => close_program(pc, &items[index]),
                 DEV_TOOLS => stop_tool(pc, &items[index]),
-                _ => disconnect(pc, &items[index]),
+                _ => vpn::disconnect(pc, &items[index]),
             };
             report(index, outcome);
         }
@@ -511,31 +477,6 @@ fn stop_tool(pc: &dyn Pc, item: &PlanItem) -> ItemOutcome {
     match pc.run(program, args, Duration::from_secs(limit)) {
         Ok(true) => ItemOutcome::Done { freed: 0 },
         Ok(false) => ItemOutcome::Skipped(gave_up.into()),
-        Err(error) => ItemOutcome::Failed(format!("{} couldn't be started: {error}", program.display())),
-    }
-}
-
-/// Disconnects a VPN: Windows' own connections directly, VPN apps with their own command.
-fn disconnect(pc: &dyn Pc, item: &PlanItem) -> ItemOutcome {
-    let name = item.detail.clone().unwrap_or_default();
-    let Some(program) = item.path.as_deref() else {
-        return if pc.disconnect_vpn(&name) {
-            ItemOutcome::Done { freed: 0 }
-        } else {
-            ItemOutcome::Skipped("It was already disconnected.".into())
-        };
-    };
-    let args: &[&str] = match name.as_str() {
-        TAILSCALE => &["down"],
-        OPENVPN => &["--command", "disconnect_all"],
-        CISCO => &["disconnect"],
-        _ => return ItemOutcome::Skipped("Handyman doesn't know how to disconnect it.".into()),
-    };
-    match pc.run(program, args, Duration::from_secs(30)) {
-        Ok(true) => ItemOutcome::Done { freed: 0 },
-        Ok(false) => ItemOutcome::Skipped(format!(
-            "{name} didn't say it disconnected. Check it in its own window."
-        )),
         Err(error) => ItemOutcome::Failed(format!("{} couldn't be started: {error}", program.display())),
     }
 }
