@@ -262,7 +262,7 @@ pub fn backup_restore(
 /// Saves the tasks and settings as they are now, before a restore replaces them, and
 /// forgets all but the newest few such copies.
 fn keep_a_copy(app: &AppHandle, state: &AppState) -> Answer<PathBuf> {
-    let folder = app.path().app_data_dir().map_err(text)?.join(RESTORE_COPIES);
+    let folder = crate::portable::data_dir(app).map_err(text)?.join(RESTORE_COPIES);
     std::fs::create_dir_all(&folder).map_err(|error| format!("{} couldn't be made: {error}", folder.display()))?;
     let (backup, _) = make_backup(&lock(&state.store), &version(app), Timestamp::now()).map_err(text)?;
     let path = folder.join(format!("Before restore {}.json", today().strftime("%Y-%m-%d %H%M%S")));
@@ -317,6 +317,15 @@ fn diagnostics(app: &AppHandle) -> Answer<String> {
     let _ = writeln!(out, "Version: {}", version(app));
     let _ = writeln!(
         out,
+        "Copy: {}",
+        if crate::portable::data_folder().is_some() {
+            "portable"
+        } else {
+            "installed"
+        }
+    );
+    let _ = writeln!(
+        out,
         "Windows: {}",
         handyman_win::windows_version().unwrap_or_else(|| "unknown".into())
     );
@@ -369,7 +378,7 @@ fn diagnostics(app: &AppHandle) -> Answer<String> {
             );
         }
     }
-    let folder = app.path().app_data_dir().map_err(text)?.join(crate::LOG_FOLDER);
+    let folder = crate::portable::data_dir(app).map_err(text)?.join(crate::LOG_FOLDER);
     let _ = writeln!(out, "\nLog");
     out.push_str(&crate::logfile::read(&folder, LOG_IN_DIAGNOSTICS));
     Ok(out)

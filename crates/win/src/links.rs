@@ -40,6 +40,19 @@ pub fn set_app_id(app_id: &str) -> io::Result<()> {
     }
 }
 
+/// Puts `name` under Handyman's taskbar id in the user's part of the registry, so Windows
+/// shows its notifications. Windows drops notifications from an id it has no record of. An
+/// installed copy's Start menu shortcut gives it one; a portable copy has no shortcut.
+pub fn name_app_id(app_id: &str, name: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    return imp::name_app_id(app_id, name);
+    #[cfg(not(windows))]
+    {
+        let _ = (app_id, name);
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::io;
@@ -50,10 +63,11 @@ mod imp {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
     };
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink};
-    use windows::core::{HSTRING, Interface};
+    use windows::core::{HSTRING, Interface, h};
 
     use super::Link;
 
@@ -61,6 +75,26 @@ mod imp {
         // SAFETY: the string lives until the call returns; Windows keeps its own copy.
         unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id)) }
             .map_err(|error| io::Error::other(error.message()))
+    }
+
+    pub fn name_app_id(app_id: &str, name: &str) -> io::Result<()> {
+        let key = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{app_id}"));
+        let text: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let bytes = u32::try_from(text.len() * 2).map_err(io::Error::other)?;
+        // SAFETY: `text` holds `bytes` bytes, the ending zero included, and lives until the
+        // call returns; Windows keeps its own copy. The key is made if it isn't there.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                &key,
+                h!("DisplayName"),
+                REG_SZ.0,
+                Some(text.as_ptr().cast()),
+                bytes,
+            )
+        }
+        .ok()
+        .map_err(|error| io::Error::other(error.message()))
     }
 
     pub fn make_link(path: &Path, link: &Link<'_>) -> io::Result<()> {

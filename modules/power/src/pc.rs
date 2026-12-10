@@ -116,11 +116,21 @@ pub fn env_folder(name: &str, usual: &str) -> PathBuf {
     std::env::var_os(name).map_or_else(|| PathBuf::from(usual), PathBuf::from)
 }
 
-/// Where the power module keeps its notes: Handyman's folder in the user's local app data,
-/// which stays on this PC.
+static NOTES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps the power module's notes in this folder, with the rest of Handyman's data. Set
+/// once, when Handyman starts.
+pub fn keep_notes_in(folder: PathBuf) {
+    let _ = NOTES.set(folder);
+}
+
+/// Where the power module keeps its notes: the folder the app set, or else Handyman's
+/// folder in the user's local app data.
 fn notes_folder() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join("com.sanjeevnode.handyman")
-        .join("notes")
+    NOTES.get().cloned().unwrap_or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join("com.sanjeevnode.handyman")
+            .join("notes")
+    })
 }

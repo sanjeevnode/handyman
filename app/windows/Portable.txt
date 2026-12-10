@@ -1,0 +1,23 @@
+Handyman, portable copy
+
+Keep this file next to Handyman.exe. While it is here, Handyman keeps its tasks,
+settings and activity in the Data folder beside it, not in your AppData folder,
+and nothing is installed. The one thing it adds outside this folder is its name,
+for Windows to show its notifications (in the registry, at
+HKEY_CURRENT_USER\Software\Classes\AppUserModelId\com.sanjeevnode.handyman).
+
+To start: double-click Handyman.exe. Windows 10 and 11 already have the
+WebView2 runtime it needs.
+
+To move it: quit Handyman from its tray icon, then move the whole folder. If you
+turned on Start with Windows, or made task icons on the desktop or in the Start
+menu, turn Start with Windows off and on again and make the icons again, because
+they point to where Handyman.exe was.
+
+To remove it: in Settings, turn off Start with Windows and remove any task icons
+you made, quit Handyman from its tray icon, then delete the folder. The name it
+added for notifications is harmless to leave; delete that registry key if you
+want it gone too.
+
+Only one copy of Handyman runs at a time, so don't run this one and an installed
+one together.

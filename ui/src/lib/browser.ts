@@ -339,6 +339,13 @@ record(
   ],
 );
 
+/** A sample task by its name. */
+function named(name: string): TaskView {
+  const task = tasks.find((task) => task.name === name);
+  if (!task) throw new Error(`No sample task named ${name}`);
+  return task;
+}
+
 // New files sorted out of Downloads two hours ago.
 const SORTED: [string, string, number][] = [
   ['Invoice-2026-11.pdf', 'Documents\\Invoices', 0.4],
@@ -347,7 +354,7 @@ const SORTED: [string, string, number][] = [
   ['brand-assets.zip', 'Archives', 18.6],
 ];
 record(
-  tasks[6],
+  named('Organise Downloads'),
   { startedBy: 'newFile', startedAt: hoursAgo(2), finishedAt: hoursAgo(2), outcome: 'done', freedBytes: 0, summary: 'Moved 4 files, 1 skipped' },
   [
     ...SORTED.map(([name, folder, mb]) => ({
@@ -360,7 +367,7 @@ record(
     { at: hoursAgo(2), kind: 'skipped', path: `${DOWNLOADS}\\ubuntu-26.04.iso.crdownload`, detail: 'Still downloading, so it stays.', bytes: null },
   ],
 );
-tasks[6].lastRun!.changedBytes = 0;
+named('Organise Downloads').lastRun!.changedBytes = 0;
 
 /** Whether the first-run setup is done. Open the screens with ?setup to see it. */
 let setupDone = typeof location === 'undefined' || !location.search.includes('setup');

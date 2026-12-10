@@ -11,7 +11,7 @@ use handyman_engine::{
 use handyman_module::{AppLists, OwnFiles};
 use handyman_store::Timestamp;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::AppState;
 
@@ -28,7 +28,7 @@ pub struct AppInfo {
 #[tauri::command]
 pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
     let store = lock(&state.store);
-    let data_folder = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let data_folder = crate::portable::data_dir(&app).map_err(|err| err.to_string())?;
     Ok(AppInfo {
         version: app.package_info().version.to_string(),
         data_folder: data_folder.display().to_string(),

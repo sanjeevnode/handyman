@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub use close::{Everything, names, never_closed};
-pub use pc::{OpenApp, Pc, PowerOff as Off, Program, ThisPc};
+pub use pc::{OpenApp, Pc, PowerOff as Off, Program, ThisPc, keep_notes_in};
 
 pub struct Power {
     pc: Arc<dyn Pc>,

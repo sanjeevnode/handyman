@@ -113,11 +113,11 @@ pub fn open_quick(app: &AppHandle, mode: &str) {
         let _ = window.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(
+    let built = crate::portable::in_place(WebviewWindowBuilder::new(
         app,
         QUICK_WINDOW,
         WebviewUrl::App(format!("index.html#quick={mode}").into()),
-    )
+    ))
     .title("Handyman")
     .inner_size(560.0, 420.0)
     .resizable(false)

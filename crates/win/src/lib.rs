@@ -24,7 +24,7 @@ pub use apps::{
     carries_traffic, disconnect_vpn, force_close, is_running, lock, memory, network_adapters, open_apps, power_off,
     program_name, programs, run_for_output, run_quietly, still_open, suspend, vpn_connections,
 };
-pub use links::{Link, make_link, set_app_id};
+pub use links::{Link, make_link, name_app_id, set_app_id};
 pub use powershell::{AsAdmin, powershell_encoded, run_as_admin};
 pub use web::{fetch_text, open_link, windows_version};
 

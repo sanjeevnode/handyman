@@ -2,6 +2,8 @@
 
 A free, open-source Windows app that keeps your PC tidy from the system tray. It clears junk files and old build folders, sorts your folders, closes everything when you stop for the day, shuts down on a shortcut, and helps with SSH. Every task is **When → If → Do**, and it runs in the background with the window closed.
 
+![Handyman's Home screen: free space on drive C, space freed in each of the last 8 weeks, the power buttons, and what runs next](docs/screenshots/home.png)
+
 ## What it does
 
 - **Tasks that run by themselves.** When: on a schedule, at sign-in, when a new file lands in a folder, or on a keyboard shortcut that works with the window closed. If: plugged in, idle for a while, a drive low on space and more. Do: one or more steps. Ready-made tasks cover the usual chores, and the first-run setup turns on the ones you pick. Missed scheduled runs catch up, and a run that starts on its own ends with a short notification.
@@ -23,9 +25,43 @@ A free, open-source Windows app that keeps your PC tidy from the system tray. It
 - A run that would remove much more than usual waits for you to check it first.
 - Apps are never force-closed without asking. Windows' own parts and security software are never closed.
 
+## Screenshots
+
+The screenshots show sample data.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/tasks.png" alt="Tasks: the ready-made tasks, each with when it runs, what it does, its last run and an on/off switch"></td>
+    <td width="50%"><img src="docs/screenshots/task.png" alt="The Close everything task, with its keyboard shortcut"></td>
+  </tr>
+  <tr>
+    <td>Tasks, each with when it runs and how its last run went</td>
+    <td>A task: when it runs, its keyboard shortcut and its icons</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/activity.png" alt="Activity: runs grouped by day, with what each one did and the space it freed"></td>
+    <td><img src="docs/screenshots/settings.png" alt="Settings: start with Windows, notifications, how long to keep Activity, and keyboard shortcuts"></td>
+  </tr>
+  <tr>
+    <td>Activity: what ran, what started it and what changed</td>
+    <td>Settings and keyboard shortcuts</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/confirm.png" alt="The Shut down box, with Close everything first and Clean up files first ticked"></td>
+    <td><img src="docs/screenshots/quick-menu.png" alt="The quick menu, listing Shut down, Restart, Sign out, Sleep, Lock, Close everything and Shutdown timer with their shortcuts"></td>
+  </tr>
+  <tr>
+    <td>Anything that ends your work asks first</td>
+    <td>The quick menu opens on a shortcut, with the main window closed</td>
+  </tr>
+</table>
+
 ## Download
 
-Get the newest installer from the [latest release](https://github.com/sanjeevnode/handyman/releases/latest): `Handyman-<version>-setup.exe`, with its SHA-256 checksum next to it. It installs for your user only, so it doesn't ask for admin rights. Older versions are under [Releases](https://github.com/sanjeevnode/handyman/releases). Windows 10 and 11.
+Get the newest version from the [latest release](https://github.com/sanjeevnode/handyman/releases/latest), in one of two forms. Each has its SHA-256 checksum next to it. Older versions are under [Releases](https://github.com/sanjeevnode/handyman/releases). Windows 10 and 11.
+
+- **Installer:** `Handyman-<version>-setup.exe`. It installs for your user only, so it doesn't ask for admin rights, and keeps its data in your AppData folder.
+- **Portable:** `Handyman-<version>-portable.zip`, with nothing to install. Unzip it into a folder of its own and run `Handyman.exe`. While `Portable.txt` is next to it, Handyman keeps all its data in a `Data` folder beside it, so the folder can be moved or deleted whole. `Portable.txt` says how.
 
 Handyman's installers are signed through the [SignPath Foundation](https://signpath.org/) (see the code signing policy below). Signing is being set up: until the first signed release, Windows SmartScreen may warn you about the installer. Choose **More info**, then **Run anyway**.
 
@@ -42,7 +78,7 @@ Only installers built from this repository's own source by its GitHub Actions wo
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-- Your tasks, settings and activity stay in a database on your PC (`handyman.db` in your app data folder). There is no account, no telemetry and no cloud service.
+- Your tasks, settings and activity stay in a database on your PC (`handyman.db` in your app data folder, or in the portable copy's `Data` folder). There is no account, no telemetry and no cloud service.
 - The update check is off unless you turn it on, in setup or in Settings. Then, once a day, it asks GitHub for the version number of the latest release.
 - The SSH helpers connect to a server only when you ask, to read its key or to test the connection, and open GitHub's "add SSH key" page in your browser when you ask.
 - A task that runs a command you wrote does whatever that command does.

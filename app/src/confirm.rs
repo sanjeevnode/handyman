@@ -130,17 +130,21 @@ fn open_window(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html#confirm".into()))
-        .title("Handyman")
-        .inner_size(440.0, 400.0)
-        .resizable(false)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(false)
-        .center()
-        .focused(true)
-        .background_color(tauri::window::Color(0x1D, 0x1D, 0x1F, 0xFF))
-        .build();
+    let built = crate::portable::in_place(WebviewWindowBuilder::new(
+        app,
+        WINDOW,
+        WebviewUrl::App("index.html#confirm".into()),
+    ))
+    .title("Handyman")
+    .inner_size(440.0, 400.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(false)
+    .center()
+    .focused(true)
+    .background_color(tauri::window::Color(0x1D, 0x1D, 0x1F, 0xFF))
+    .build();
     match built {
         #[cfg(windows)]
         Ok(window) => {

@@ -18,6 +18,7 @@ mod logfile;
 mod machine;
 mod memory;
 mod pause;
+mod portable;
 mod shortcuts;
 mod ssh;
 mod tasks;
@@ -144,13 +145,19 @@ fn main() {
             Some(vec![STARTED_BY_WINDOWS]),
         ))
         .setup(|app| {
-            let data_folder = app.path().app_data_dir()?;
+            let data_folder = portable::data_dir(app)?;
             std::fs::create_dir_all(&data_folder)?;
             logfile::start(&data_folder.join(LOG_FOLDER));
             // Before any window: a copy a task's icon started would otherwise be taken
             // for that task's pinned button.
             if let Err(error) = handyman_win::set_app_id(&app.config().identifier) {
                 log::warn!("Couldn't set the taskbar id: {error}");
+            }
+            // A portable copy has no Start menu shortcut to make Windows show its notifications.
+            if portable::data_folder().is_some()
+                && let Err(error) = handyman_win::name_app_id(&app.config().identifier, "Handyman")
+            {
+                log::warn!("Couldn't name the taskbar id for notifications: {error}");
             }
             log::info!(
                 "Handyman {} started{}",
@@ -161,9 +168,13 @@ fn main() {
                     ""
                 }
             );
-            if let Ok(roaming) = app.path().data_dir() {
+            if portable::data_folder().is_none()
+                && let Ok(roaming) = app.path().data_dir()
+            {
                 bring_old_data(&roaming.join(OLD_IDENTIFIER), &data_folder);
             }
+            // Notes such as "Handyman turned Netskope off" stay with the rest of the data.
+            handyman_mod_power::keep_notes_in(data_folder.join("notes"));
             let store = Store::open(&data_folder.join("handyman.db"))?;
             // Runs cut short when Handyman last closed or crashed.
             store.close_unfinished_runs(Timestamp::now())?;
@@ -375,7 +386,7 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<()> {
         .find(|window| window.label == MAIN_WINDOW)
         .cloned()
         .expect("tauri.conf.json defines the main window");
-    let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    let window = portable::in_place(WebviewWindowBuilder::from_config(app, &config)?).build()?;
 
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
