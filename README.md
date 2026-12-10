@@ -10,7 +10,7 @@ A free, open-source Windows app that keeps your PC tidy from the system tray. It
 - **Cleaning:** your Temp folder, Windows' own Temp folder (after Windows asks for administrator rights), the Recycle Bin, old screenshots and old Downloads.
 - **Developer cleaning:** build folders of projects you haven't touched for a while, old Gradle versions and caches, and package manager caches.
 - **Organising:** sort Downloads, the Desktop and any folder by type, and screenshots by month, as files arrive if you like. Moves can be undone from Activity.
-- **Power and apps:** Close everything closes your apps the polite way, like clicking their X, then the background programs on your list and developer tools (WSL, Docker Desktop, Gradle daemons), and turns off VPNs last. Shut down, restart, sleep, hibernate, lock and sign out, with a shutdown timer, a quick menu and Free up memory. Anything that ends your work asks first.
+- **Power and apps:** Close everything closes your apps the polite way, like clicking their X, on every virtual desktop, then the background programs on your list and developer tools (WSL, Docker Desktop, Gradle daemons), and turns off VPNs last. Shut down, restart, sleep, hibernate, lock and sign out, with a shutdown timer, a quick menu and Free up memory. Anything that ends your work asks first.
 - **SSH helpers:** set up your GitHub SSH key, and add servers from a `.pem` file so you can connect by a short name.
 - **Your own tasks**, built from the same parts, including running a command. Export a task as a small file and import it on another PC, or back up every task and setting at once.
 - **Desktop and Start menu icons** for any task, which you can pin.

@@ -306,6 +306,8 @@ struct Closing {
     exe: String,
     windows: Vec<isize>,
     pids: Vec<u32>,
+    /// Some of its windows are on another virtual desktop, where its questions show.
+    elsewhere: bool,
 }
 
 /// Asks the apps to close and waits. Returns false if the user picked Cancel.
@@ -332,6 +334,7 @@ fn close_apps(
                 exe: app.exe.clone(),
                 windows: app.windows.clone(),
                 pids: app.pids.clone(),
+                elsewhere: app.elsewhere,
             }),
             None => report(index, ItemOutcome::Skipped("It was already closed.".into())),
         }
@@ -347,7 +350,16 @@ fn close_apps(
         if cx.stop.is_stopped() {
             return true;
         }
-        let names: Vec<String> = closing.iter().map(|app| app.name.clone()).collect();
+        let names: Vec<String> = closing
+            .iter()
+            .map(|app| {
+                if app.elsewhere {
+                    format!("{} (on another desktop)", app.name)
+                } else {
+                    app.name.clone()
+                }
+            })
+            .collect();
         match cx.prompt.stuck(&names) {
             Stuck::Wait => continue,
             Stuck::ForceClose => {
@@ -364,10 +376,13 @@ fn close_apps(
             }
             Stuck::Leave => {
                 for app in closing.drain(..) {
-                    report(
-                        app.index,
-                        ItemOutcome::Skipped("It didn't close. It may have unsaved work, so it was left open.".into()),
-                    );
+                    let why = if app.elsewhere {
+                        "It didn't close. It may have unsaved work, so it was left open. It's on another desktop: \
+                         look there for a question from it."
+                    } else {
+                        "It didn't close. It may have unsaved work, so it was left open."
+                    };
+                    report(app.index, ItemOutcome::Skipped(why.into()));
                 }
                 return true;
             }

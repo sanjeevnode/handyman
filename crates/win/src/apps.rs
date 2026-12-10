@@ -20,6 +20,9 @@ pub struct OpenApp {
     pub windows: Vec<isize>,
     /// The processes those windows belong to.
     pub pids: Vec<u32>,
+    /// Whether any of its windows is on another of Windows' virtual desktops, where a
+    /// question it asks before closing, such as whether to save, shows up.
+    pub elsewhere: bool,
 }
 
 /// A running program.
@@ -48,8 +51,8 @@ pub enum PowerOff {
     SignOut,
 }
 
-/// The apps with windows on the taskbar, one entry per program, leaving out Handyman.
-/// Empty on other systems.
+/// The apps with windows on the taskbar of any of Windows' virtual desktops, one entry per
+/// program, leaving out Handyman. Empty on other systems.
 pub fn open_apps() -> Vec<OpenApp> {
     #[cfg(windows)]
     return imp::open_apps();
@@ -304,6 +307,26 @@ fn wait_for(child: &mut std::process::Child, limit: Duration) -> std::io::Result
     }
 }
 
+/// The virtual desktops in Windows' list of them (the registry's `VirtualDesktopIDs`): one
+/// 16-byte GUID each, as Windows lays a GUID out in memory. Returned as `u128`s in the order
+/// GUIDs are written, so `{aa509086-5ca9-…}` starts with `0xaa509086`. Empty ones are left out.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn desktop_ids(list: &[u8]) -> Vec<u128> {
+    list.chunks_exact(16)
+        .map(|id| {
+            let part = |from: usize, to: usize| {
+                id[from..to]
+                    .iter()
+                    .rev()
+                    .fold(0u128, |sum, &byte| sum << 8 | u128::from(byte))
+            };
+            let tail = id[8..].iter().fold(0u128, |sum, &byte| sum << 8 | u128::from(byte));
+            part(0, 4) << 96 | part(4, 6) << 80 | part(6, 8) << 64 | tail
+        })
+        .filter(|&id| id != 0)
+        .collect()
+}
+
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
@@ -312,12 +335,15 @@ mod imp {
     use std::path::{Path, PathBuf};
 
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LUID, WAIT_TIMEOUT, WPARAM};
-    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::Security::{
         AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
         TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
@@ -325,6 +351,7 @@ mod imp {
     use windows::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
     };
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
     use windows::Win32::System::Shutdown::{
         EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
         SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER,
@@ -334,12 +361,13 @@ mod imp {
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
     };
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
         GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, WM_CLOSE, WS_EX_APPWINDOW,
         WS_EX_TOOLWINDOW,
     };
-    use windows::core::{BOOL, HSTRING, PWSTR, w};
+    use windows::core::{BOOL, GUID, HSTRING, PCWSTR, PWSTR, w};
 
     use super::{Memory, OpenApp, PowerOff, Program};
 
@@ -386,8 +414,8 @@ mod imp {
             .unwrap_or_default()
     }
 
-    /// Whether a window is one the taskbar shows: visible, not owned by another window,
-    /// not a tool window, not hidden by Windows (cloaked), and not part of the shell.
+    /// Whether a window is one a taskbar shows: visible, not owned by another window, not a
+    /// tool window, and not part of the shell. It may still be hidden: see [`cloaked`].
     fn on_taskbar(hwnd: HWND) -> bool {
         // SAFETY: every call below only reads properties of a window handle Windows gave us.
         unsafe {
@@ -402,17 +430,116 @@ mod imp {
             if GetWindowTextLengthW(hwnd) == 0 {
                 return false;
             }
-            let mut cloaked = 0u32;
-            if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast::<c_void>(), 4).is_ok()
-                && cloaked != 0
-            {
-                return false;
-            }
             let mut class = [0u16; 64];
             let len = GetClassNameW(hwnd, &mut class);
             let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
             !SHELL_CLASSES.contains(&class.as_str())
         }
+    }
+
+    /// How Windows hides ("cloaks") a window, or 0 if it doesn't. A window on another virtual
+    /// desktop is hidden by the shell, but so are windows that aren't really open, such as a
+    /// Store app kept ready in the background: [`on_other_desktops`] tells them apart.
+    fn cloaked(hwnd: HWND) -> u32 {
+        let mut cloaked = 0u32;
+        // SAFETY: `cloaked` is the u32 Windows writes for this attribute, 4 bytes.
+        let read = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast::<c_void>(), 4) };
+        if read.is_ok() { cloaked } else { 0 }
+    }
+
+    /// The virtual desktops Windows lists, empty if it lists none.
+    fn desktops() -> Vec<GUID> {
+        const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+        const VALUE: PCWSTR = w!("VirtualDesktopIDs");
+        let mut size = 0u32;
+        // SAFETY: asks only for the value's size, which Windows writes to `size`.
+        let sized = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                KEY,
+                VALUE,
+                RRF_RT_REG_BINARY,
+                None,
+                None,
+                Some(&mut size),
+            )
+        };
+        if sized.is_err() || size == 0 {
+            return Vec::new();
+        }
+        let mut list = vec![0u8; size as usize];
+        // SAFETY: `list` holds `size` bytes, and Windows writes no more than that.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                KEY,
+                VALUE,
+                RRF_RT_REG_BINARY,
+                None,
+                Some(list.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        if read.is_err() {
+            return Vec::new();
+        }
+        list.truncate(size as usize);
+        super::desktop_ids(&list).into_iter().map(GUID::from_u128).collect()
+    }
+
+    /// Which of these hidden windows are on another of Windows' virtual desktops: one that
+    /// Windows still lists, other than the desktop on screen.
+    fn on_other_desktops(windows: &[isize]) -> Vec<isize> {
+        if windows.is_empty() {
+            return Vec::new();
+        }
+        let desktops = desktops();
+        if desktops.len() < 2 {
+            return Vec::new();
+        }
+        // A thread of its own, so COM can be set up for it whatever the caller's thread uses.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    // SAFETY: called once on this new thread, and undone below only if it worked.
+                    let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+                    let found = ask_desktops(windows, &desktops);
+                    if started {
+                        // SAFETY: matches the successful CoInitializeEx on this thread, after
+                        // `ask_desktops` has let go of every COM object.
+                        unsafe { CoUninitialize() };
+                    }
+                    found
+                })
+                .join()
+                .unwrap_or_default()
+        })
+    }
+
+    fn ask_desktops(windows: &[isize], desktops: &[GUID]) -> Vec<isize> {
+        // SAFETY: COM is set up on this thread.
+        let manager: IVirtualDesktopManager =
+            match unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) } {
+                Ok(manager) => manager,
+                Err(_) => return Vec::new(),
+            };
+        windows
+            .iter()
+            .copied()
+            .filter(|&raw| {
+                let hwnd = HWND(raw as *mut c_void);
+                // SAFETY: both only read which desktop a window is on; a window that has
+                // closed since is an error, and is left out.
+                unsafe {
+                    manager
+                        .GetWindowDesktopId(hwnd)
+                        .is_ok_and(|desktop| desktops.contains(&desktop))
+                        && manager
+                            .IsWindowOnCurrentVirtualDesktop(hwnd)
+                            .is_ok_and(|here| !here.as_bool())
+                }
+            })
+            .collect()
     }
 
     unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
@@ -438,8 +565,23 @@ mod imp {
 
     pub fn open_apps() -> Vec<OpenApp> {
         let me = std::process::id();
+        let windows: Vec<(HWND, u32)> = all_windows()
+            .into_iter()
+            .filter(|hwnd| on_taskbar(*hwnd))
+            .map(|hwnd| (hwnd, cloaked(hwnd)))
+            .collect();
+        let hidden: Vec<isize> = windows
+            .iter()
+            .filter(|(_, cloak)| *cloak == DWM_CLOAKED_SHELL)
+            .map(|(hwnd, _)| hwnd.0 as isize)
+            .collect();
+        let elsewhere = on_other_desktops(&hidden);
         let mut apps: BTreeMap<String, OpenApp> = BTreeMap::new();
-        for hwnd in all_windows().into_iter().filter(|hwnd| on_taskbar(*hwnd)) {
+        for (hwnd, cloak) in windows {
+            let on_other_desktop = cloak != 0 && elsewhere.contains(&(hwnd.0 as isize));
+            if cloak != 0 && !on_other_desktop {
+                continue;
+            }
             let pid = pid_of(hwnd);
             if pid == me || pid == 0 {
                 continue;
@@ -461,7 +603,9 @@ mod imp {
                 path: path.clone(),
                 windows: Vec::new(),
                 pids: Vec::new(),
+                elsewhere: false,
             });
+            app.elsewhere |= on_other_desktop;
             app.windows.push(hwnd.0 as isize);
             if !app.pids.contains(&pid) {
                 app.pids.push(pid);
@@ -795,5 +939,29 @@ mod imp {
     pub fn lock() -> std::io::Result<()> {
         // SAFETY: no arguments.
         unsafe { LockWorkStation() }.map_err(|_| std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::desktop_ids;
+
+    #[test]
+    fn the_virtual_desktops_windows_lists_are_read_as_written() {
+        // {aa509086-5ca9-4c25-8f95-589d3c07b48a}, as Windows lays it out in memory.
+        let mut list = vec![
+            0x86, 0x90, 0x50, 0xaa, 0xa9, 0x5c, 0x25, 0x4c, 0x8f, 0x95, 0x58, 0x9d, 0x3c, 0x07, 0xb4, 0x8a,
+        ];
+        list.extend([0; 16]);
+        list.extend([1, 0, 0, 0, 2, 0, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11]);
+        list.extend([0xff; 5]);
+        assert_eq!(
+            desktop_ids(&list),
+            vec![
+                0xaa50_9086_5ca9_4c25_8f95_589d_3c07_b48a,
+                0x0000_0001_0002_0003_0405_0607_0809_0a0b
+            ]
+        );
+        assert!(desktop_ids(&[]).is_empty());
     }
 }

@@ -192,6 +192,7 @@ fn app(name: &str, exe: &str, window: isize, pid: u32) -> OpenApp {
         path: Some(PathBuf::from(format!(r"C:\Apps\{exe}"))),
         windows: vec![window],
         pids: vec![pid],
+        elsewhere: false,
     }
 }
 
@@ -390,6 +391,38 @@ fn an_app_that_wont_close_is_left_open_when_nobody_answers() {
     assert!(!pc.log().iter().any(|line| line.starts_with("end")));
     // The run went on to the VPN.
     assert!(pc.log().contains(&"hang up Work VPN".to_string()));
+}
+
+#[test]
+fn an_app_on_another_desktop_is_closed_and_said_to_be_there_if_it_wont() {
+    let mut pc = busy_pc();
+    for app in &mut pc.apps {
+        app.elsewhere = true;
+    }
+    let pc = Arc::new(FakePc {
+        stubborn_windows: vec![2],
+        ..pc
+    });
+    let answers = Answers::new(&[]);
+    let (_, outcomes) = run(
+        &pc,
+        r#"{"type":"closeEverything","wsl":false,"docker":false,"vpns":false}"#,
+        &AppLists::default(),
+        &answers,
+        &StopFlag::new(),
+    );
+    // Its windows were asked to close like any other.
+    assert!(pc.log().contains(&"ask window 2".to_string()));
+    let said = answers.1.lock().unwrap().clone();
+    assert_eq!(said, ["Closing apps…", "stuck: Spotify (on another desktop)"]);
+    let spotify = outcomes.iter().find(|(name, _)| name == "Spotify").unwrap();
+    assert!(matches!(&spotify.1, ItemOutcome::Skipped(why) if why.contains("on another desktop")));
+    assert!(
+        outcomes
+            .iter()
+            .filter(|(name, _)| name != "Spotify")
+            .all(|(_, outcome)| *outcome == ItemOutcome::Done { freed: 0 })
+    );
 }
 
 #[test]
